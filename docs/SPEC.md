@@ -81,8 +81,16 @@ Recorded 2026-10-04 (#70); `docs/INTENT.md` §4 has the sources.
 - Extension modules are free-threaded by default:
   - Builds target PEP 803's `abi3t`, so one extension serves every free-threaded 3.15+ runtime.
     Meson's `py.extension_module()`: implemented (see *Package build*). The compile slot (#19, #20, #60):
-    implemented for macOS (`Clang.kt`), Linux host arch (`Clang.kt`) and Android `aarch64-linux-android` (`NDK.kt`)
-    (see *Build Level*).
+    implemented, for the `resource` bundle, for macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`),
+    the Linux host arch and Linux cross targets (`zig cc`), Windows on a machine of the target's
+    architecture (`clang --target`, linking `python3XXt.lib`), iOS and the iOS simulator on a macOS host
+    (`xcrun --sdk`), Android `aarch64-linux-android` and `x86_64-linux-android` (`NDK.kt`) and
+    `wasm32-emscripten` (`Emscripten.kt`) (see *Build Level*). Tested by
+    `compile/extension/ExtensionCompilerTest.kt` (each family's compile and link commands, Windows'
+    free-threading from its import library, Android, wasm) and, with real compilers in the test
+    workflow's real builds, `NativeSlotRealBuildTest.kt` (Android arm64, iOS simulator, Windows) and
+    `EmscriptenRealBuildTest.kt` (wasm). Before this list was corrected (2026-11-30) it named only
+    macOS, the Linux host and Android arm64.
   - The Cargo backend builds with PyO3's `abi3t` by default (implemented for the host, #92); `gil_used = false`
     is the crate's own `#[pymodule]` option, and the GIL warning catches a module without it.
   - A dependency whose extension does not declare `Py_mod_gil = Py_MOD_GIL_NOT_USED` makes CPython
@@ -117,7 +125,7 @@ Recorded 2026-10-04 (#70); `docs/INTENT.md` §4 has the sources.
     python-multiplatform's `benchmarks/typedpython/`. The empty `Nuitka.kt`, `Cython.kt`, `Lpython.kt`,
     `NuitkaTransInterface.kt` and `CythonTransInterface.kt` placeholders were deleted (team lead 2026-11-21
     22:55 and the owner's 23:00 answer).
-  - Status: partial. The native slot is `implemented` per platform as *The native compile slot* states.
+  - Status: partial. The native slot is `implemented` per platform as the compile-slot item of *Scope decisions* states.
     The empty `transcompile/BaseTransInterface.kt` was deleted too: no converter is left to implement it
     (team lead 2026-11-22 05:40, Decision 10).
   - Minification is its own section, *Code minification* (planned, built after 1.0 by the owner's decision).

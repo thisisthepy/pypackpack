@@ -37,19 +37,21 @@ dependencies { implementation(&quot;org.thisisthepy.python.multiplatform:packpac
 
 <section>
 <h2 id="bundle"><span data-lang="en">Bundle a package</span><span data-lang="ko">패키지 번들링</span></h2>
-<p data-lang="en">This is the call toolchain makes for every variant:</p><p data-lang="ko">toolchain 이 변형마다 하는 호출입니다.</p>
+<p data-lang="en">This is the call toolchain makes for every variant (its <code>bundleRequestFor</code>), shown at <code>bytecode</code>:</p><p data-lang="ko">toolchain 이 변형마다 하는 호출 (<code>bundleRequestFor</code>) 이며, <code>bytecode</code> 기준으로 보입니다.</p>
 <pre><code class="language-kotlin">val result = BundlerInterface.create(BundleType.RESOURCE).bundle(
     BundleRequest(
         packageDir = packageDir,            // pyproject.toml + src/main/…
         target = &quot;aarch64-linux-android&quot;,
         buildType = &quot;release&quot;,
-        buildLevel = &quot;bytecode&quot;,            // instant | bytecode
+        buildLevel = &quot;bytecode&quot;,            // instant | bytecode | mixed | native
         outputDir = outputDir,
         overwrite = true,
         minSdk = 24,
         metaDirs = metaDirs,                // overlaid after src/&lt;family&gt;
         libDirs = libDirs,                  // e.g. build/crossenv/&lt;triple&gt;
         versionName = &quot;1.0&quot;, versionCode = 1,
+        pythonVersion = &quot;3.15t&quot;,             // the target interpreter; fixes the wheel tags (null: 3.15t)
+        // native / mixed add pythonAbi, nativeModules, cpythonIncludeDir, extensionSuffix, ...: see the compile slot
     )
 )
 val bundle = result.getOrElse { throw it }   // bundle.outputDir, bundle.manifestFile, bundle.fileCount</code></pre>
