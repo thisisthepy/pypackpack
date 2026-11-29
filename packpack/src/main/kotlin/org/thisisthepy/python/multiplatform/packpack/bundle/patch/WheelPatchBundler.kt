@@ -5,6 +5,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowin
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleResult
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.WheelBytecode
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.PythonTags
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
@@ -135,10 +136,18 @@ class WheelPatchBundler : BundlerInterface {
             }
 
             val sitePackages = locateSitePackages(packageDir, packageName, canonicalTarget, request.buildType, request.buildLevel)
-            val currentPayload = collectPayload(sitePackages)
-            require(currentPayload.isNotEmpty()) {
+            val installed = collectPayload(sitePackages)
+            require(installed.isNotEmpty()) {
                 "No installed files found under ${sitePackages.absolutePath}. Run `pypackpack build $packageName` first."
             }
+            // Compiled as the `single` baseline was, so unchanged modules hash the same (#192).
+            val staging = WheelBytecode.stagingDir(packageDir, BundleType.PATCH, request.buildType)
+            val currentPayload =
+                if (request.buildLevel == WheelBytecode.LEVEL) {
+                    WheelBytecode.compile(packageDir, installed, keepSource = request.buildType != "release", stagingDir = staging)
+                } else {
+                    installed
+                }
 
             val baselineEntries = readBaselineEntries(baselineWheel)
 
@@ -171,6 +180,7 @@ class WheelPatchBundler : BundlerInterface {
                 baseVersion = baseVersion,
                 newVersion = newVersion,
             )
+            staging.deleteRecursively()
 
             BundleResult(
                 bundleType = BundleType.PATCH,

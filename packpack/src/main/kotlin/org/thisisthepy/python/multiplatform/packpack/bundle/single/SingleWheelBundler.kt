@@ -5,6 +5,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowin
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleResult
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.WheelBytecode
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.PythonTags
 import org.thisisthepy.python.multiplatform.packpack.bundle.RenderedWheelMetadata
@@ -186,10 +187,17 @@ class SingleWheelBundler : BundlerInterface {
             }
             val sitePackages = findSitePackages(destdir)
 
-            val payload = collectPayload(sitePackages)
-            require(payload.isNotEmpty()) {
+            val installed = collectPayload(sitePackages)
+            require(installed.isNotEmpty()) {
                 "No installed files found under ${sitePackages.absolutePath}. Run `pypackpack build $packageName` first."
             }
+            val staging = WheelBytecode.stagingDir(packageDir, BundleType.SINGLE, request.buildType)
+            val payload =
+                if (request.buildLevel == WheelBytecode.LEVEL) {
+                    WheelBytecode.compile(packageDir, installed, keepSource = request.buildType != "release", stagingDir = staging)
+                } else {
+                    installed
+                }
 
             val escapedName = packageName.wheelEscaped()
             val platformTag = platformTag(canonicalTarget, descriptor.family, request.minSdk)
@@ -212,6 +220,7 @@ class SingleWheelBundler : BundlerInterface {
                 tags = tags,
                 rootIsPurelib = rootIsPurelib,
             )
+            staging.deleteRecursively()
 
             val manifestFile = File(outputDir, "$distInfoDir/RECORD")
 

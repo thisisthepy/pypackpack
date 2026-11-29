@@ -3,6 +3,8 @@ package org.thisisthepy.python.multiplatform.packpack.bundle.patch
 import org.junit.jupiter.api.io.TempDir
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.installVenvPython
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntries
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.single.SingleWheelBundler
 import java.io.File
@@ -253,6 +255,7 @@ class WheelPatchBundlerTest {
     fun bundle_acceptsAllBuildLevelsAndRejectsUnknownLevel() {
         listOf("instant", "bytecode", "mixed", "native").forEach { level ->
             val pkg = packageDir(name = "core-$level")
+            installVenvPython(pkg)
             writeDestdir(pkg, "core/__init__.py", "v1\n".toByteArray(), level = level)
             SingleWheelBundler().bundle(BundleRequest(packageDir = pkg, target = "macos", buildLevel = level)).getOrThrow()
             pkg.resolve("dist").deleteRecursively()
@@ -340,4 +343,26 @@ class WheelPatchBundlerTest {
         val result = bundler().bundle(BundleRequest(packageDir = pkg, target = "macos")).getOrThrow()
         assertTrue(result.artifactFile!!.name.contains("-cp315-abi3.abi3t-"), result.artifactFile!!.name)
     }
+
+    @Test
+    fun bundle_bytecodeLevelPatchCarriesTheChangedPycOnly() {
+        val pkg = packageDir(name = "core-bc")
+        installVenvPython(pkg)
+        val release = BundleRequest(packageDir = pkg, target = "macos", buildType = "release", buildLevel = "bytecode")
+        writeDestdir(pkg, "core/a.py", "A = 1\n".toByteArray(), type = "release", level = "bytecode")
+        writeDestdir(pkg, "core/b.py", "B = 1\n".toByteArray(), type = "release", level = "bytecode")
+        SingleWheelBundler().bundle(release).getOrThrow()
+        pkg.resolve("dist").deleteRecursively()
+        // Same a.py (rewritten, so a new mtime), changed b.py.
+        writeDestdir(pkg, "core/a.py", "A = 1\n".toByteArray(), type = "release", level = "bytecode")
+        writeDestdir(pkg, "core/b.py", "B = 2\n".toByteArray(), type = "release", level = "bytecode")
+
+        val result = bundler().bundle(release).getOrThrow()
+        val names = wheelEntries(result.artifactFile!!)
+        assertTrue("core/b.pyc" in names, names.toString())
+        // checked-hash pycs: an unchanged module is not re-shipped although its file was rewritten.
+        assertTrue("core/a.pyc" !in names, names.toString())
+        assertTrue(names.none { it.endsWith(".py") }, names.toString())
+    }
+
 }
