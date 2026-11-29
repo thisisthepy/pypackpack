@@ -255,6 +255,7 @@ Files marked *placeholder* hold a declaration with no behaviour, or a class that
         - DefaultBundler.kt  # placeholder
         - GilCheck.kt  # build warning for extensions that run the app with the GIL
         - PythonTags.kt  # wheel python/ABI tags from the target interpreter
+        - WheelBytecode.kt  # the bytecode level of the wheel bundles: compileall -b, checked-hash (#192)
         - binary
           - BinaryBundler.kt  # runtime + app + launcher, .tar.gz/.zip (#156)
         - fat
@@ -1298,8 +1299,18 @@ the crate from Kotlin directly (cinterop, JNI) is out of scope.
     `bundle_bytecodeLevelFailsClearlyWithoutAVenvInterpreter`), every `.py` in the payload is compiled
     with `compileall -b` (sibling `foo.pyc`, not `__pycache__/`) by the interpreter in the nearest
     `<project>/.venv`; `debug` keeps the `.py` beside the `.pyc`, `release` keeps only the `.pyc`.
-    `single`, `fat` and `patch` accept `bytecode` and package the compiled output under
-    `dist/<canonical target>/<build type>/bytecode`.
+    `single`, `fat` and `patch` read `dist/<canonical target>/<build type>/bytecode` and apply the same
+    step to the wheel payload (#192, `bundle/WheelBytecode.kt`): every `.py` becomes a sibling `.pyc`
+    compiled by the `.venv` interpreter with `--invalidation-mode checked-hash` and the staging path
+    stripped, so the wheel is byte-identical across runs and `patch` re-ships only changed modules;
+    `debug` keeps the `.py`, `release` drops it; meson's `__pycache__` is never shipped. A `fat` wheel
+    compiles the package's and its workspace members' code and ships third-party code from
+    `build/crossenv` as source. Without a `.venv` interpreter the bundle fails naming it. Tested by
+    `SingleWheelBundlerTest` (`bundle_bytecodeLevelReleaseShipsOnlyThePyc`,
+    `bundle_bytecodeLevelDebugKeepsTheSourceBesideThePyc`, `bundle_bytecodeLevelIsDeterministicAcrossRuns`,
+    `bundle_bytecodeLevelFailsClearlyWithoutAVenvInterpreter`), `FatWheelBundlerTest`
+    (`bundle_bytecodeLevelReleaseCompilesOwnAndMemberCodeAndKeepsThirdPartySource`) and
+    `WheelPatchBundlerTest` (`bundle_bytecodeLevelPatchCarriesTheChangedPycOnly`).
 - `native`: native code where it exists. The developer's modules become CPython extensions built
   from the C TypedPython generated for them (the compile slot, `docs/design/compile-slot.md`, #19, #20, #60).
   A developer module without C is allowed as an exception: it ships as bytecode, and the build

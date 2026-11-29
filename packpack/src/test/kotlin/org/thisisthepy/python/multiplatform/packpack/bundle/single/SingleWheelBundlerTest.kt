@@ -3,6 +3,9 @@ package org.thisisthepy.python.multiplatform.packpack.bundle.single
 import org.junit.jupiter.api.io.TempDir
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.installVenvPython
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntries
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntryBytes
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import java.io.File
@@ -325,6 +328,7 @@ class SingleWheelBundlerTest {
     fun bundle_acceptsAllBuildLevelsAndRejectsUnknownLevel() {
         listOf("instant", "bytecode", "mixed", "native").forEach { level ->
             val pkg = packageDir(name = "core-$level")
+            installVenvPython(pkg)
             writeDestdir(pkg, "core/__init__.py", target = "aarch64-apple-darwin", level = level)
 
             val result =
@@ -616,4 +620,66 @@ class SingleWheelBundlerTest {
                 .contains("Tag: cp315-abi3.abi3t-macosx_11_0_arm64"),
         )
     }
+
+    // --- bytecode level (#192): the wheel carries the .pyc, not only the source ----------------------
+
+    private fun bytecodeWheel(type: String, run: Int = 0): File {
+        val pkg = packageDir(name = "core-bc-$type-$run")
+        installVenvPython(pkg)
+        writeDestdir(pkg, "core/__init__.py", "".toByteArray(), target = "aarch64-apple-darwin", type = type, level = "bytecode")
+        writeDestdir(pkg, "core/api.py", "def ping():\n    return 'pong'\n".toByteArray(), target = "aarch64-apple-darwin", type = type, level = "bytecode")
+        // What meson's install leaves beside the sources: it must not reach the wheel.
+        writeDestdir(pkg, "core/__pycache__/api.cpython-315.pyc", target = "aarch64-apple-darwin", type = type, level = "bytecode")
+        return bundler()
+            .bundle(BundleRequest(packageDir = pkg, target = "macos", buildType = type, buildLevel = "bytecode"))
+            .getOrThrow()
+            .artifactFile!!
+    }
+
+    @Test
+    fun bundle_bytecodeLevelReleaseShipsOnlyThePyc() {
+        val wheel = bytecodeWheel("release")
+        val names = wheelEntries(wheel)
+        assertTrue("core/api.pyc" in names, names.toString())
+        assertTrue("core/__init__.pyc" in names, names.toString())
+        assertFalse("core/api.py" in names, names.toString())
+        assertFalse(names.any { "__pycache__" in it }, names.toString())
+        val record = names.single { it.endsWith(".dist-info/RECORD") }
+        assertTrue(String(wheelEntryBytes(wheel, record)).contains("core/api.pyc,sha256="))
+        // PEP 552: flags word 3 = hash-based and checked. A timestamp pyc (flags 0) would embed when the
+        // staged copy was written, so two builds of the same source would differ.
+        val pyc = wheelEntryBytes(wheel, "core/api.pyc")
+        val flags = (pyc[4].toInt() and 0xff) or ((pyc[5].toInt() and 0xff) shl 8)
+        assertEquals(3, flags, "core/api.pyc is not a checked-hash pyc")
+    }
+
+    @Test
+    fun bundle_bytecodeLevelDebugKeepsTheSourceBesideThePyc() {
+        val names = wheelEntries(bytecodeWheel("debug"))
+        assertTrue("core/api.pyc" in names, names.toString())
+        assertTrue("core/api.py" in names, names.toString())
+    }
+
+    @Test
+    fun bundle_bytecodeLevelIsDeterministicAcrossRuns() {
+        // Same name in both runs (the wheel name and dist-info carry it), separate directories.
+        val first = bytecodeWheel("release", run = 1).readBytes()
+        val second = File(tempDir, "again").let { dir ->
+            dir.mkdirs()
+            val old = tempDir
+            tempDir = dir
+            try { bytecodeWheel("release", run = 1).readBytes() } finally { tempDir = old }
+        }
+        assertTrue(first.contentEquals(second), "two bytecode builds of the same input differ")
+    }
+
+    @Test
+    fun bundle_bytecodeLevelFailsClearlyWithoutAVenvInterpreter() {
+        val pkg = packageDir(name = "core-novenv")
+        writeDestdir(pkg, "core/api.py", target = "aarch64-apple-darwin", level = "bytecode")
+        val result = bundler().bundle(BundleRequest(packageDir = pkg, target = "macos", buildLevel = "bytecode"))
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains(".venv"), result.exceptionOrNull()?.message)
+    }
+
 }
