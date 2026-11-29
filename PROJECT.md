@@ -26,7 +26,7 @@ Python 확보, 의존성 해석(`uv`), 컴파일(Meson), 번들링을 맡는다.
 - `installPython(version, target, installDir)` (라이브러리 API, #37): 같은 고정·검증 후 주어진 디렉터리를
   통째로 교체한다(옆 스테이징에서 이름 바꾸기). `projectRoot()`(`user.dir`)·`.venv`·레지스트리는 건드리지
   않는다. 가짜 아카이브 테스트 4개 (`DefaultBackendTest.installPython_explicitInstallDir*`)
-- `target add` / `remove` (워크스페이스 멤버까지 전파, `src/<family>/__init__.py` 생성)
+- `target add` / `remove` (워크스페이스 멤버까지 전파, `src/<family>/<import name>/__init__.py` 생성, #188)
 - `<package> remove --target`: `uv` 가 다시 쓴 `sys_platform` 마커도 매칭 (예전 결함 해결)
 - `<package> sync`: 타깃별 `build/crossenv/<target>` 에 `uv pip install --target` 로 설치.
   `aarch64-linux-android` / `arm64-apple-ios` 에 실제 휠(`six`, `markupsafe`)을 설치하는 테스트

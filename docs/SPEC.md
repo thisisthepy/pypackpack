@@ -642,8 +642,8 @@ pypackpack package remove <package path> [--path <workspace root>]
 
 - `<package path>` allows a relative path based on the workspace root. Example: `packages/core`
 - The package path cannot go outside the workspace.
-- `package add` creates a directory at the specified path, then in that directory runs `uv init --bare --package --name <leaf dir name>` to generate only `pyproject.toml`, and ppp generates the scaffolding: the package's `README.md`, `src/main/__init__.py`, `src/test/test_import.py`, `build/crossenv`, `build/packpack`. It also registers the package as a workspace member.
-- A new package inherits the root's `[tool.ppp.dependencies].platforms`, and gets a `src/<family>/__init__.py` for each inherited target family.
+- `package add` creates a directory at the specified path, then in that directory runs `uv init --bare --package --name <leaf dir name>` to generate only `pyproject.toml`, and ppp generates the scaffolding: the package's `README.md`, `src/main/<import name>/__init__.py` (the import package inside the source root the build and bundle scanners read; `<import name>` is the leaf dir name with non-identifier characters replaced by `_`, #188), `src/test/test_import.py`, `build/crossenv`, `build/packpack`. It also registers the package as a workspace member.
+- A new package inherits the root's `[tool.ppp.dependencies].platforms`, and gets a `src/<family>/<import name>/__init__.py` for each inherited target family (#188).
 - `package remove` recursively deletes the package directory and removes the corresponding relative path from `[tool.uv.workspace].members` in the root `pyproject.toml`.
 - `<package path>` is resolved as a literal path relative to the workspace root, not by matching workspace member names: a bare leaf name only works when the package actually sits directly under the workspace root (e.g. `package remove core` fails for a package registered at `packages/core`; the full relative path must be used there instead).
 - The `package` command additionally exposes `sync` and `tree` subcommands for per-package dependency operations: see Per-package target dependency management.
@@ -679,7 +679,7 @@ pypackpack <package> target remove <target name>...
 ```
 
 - `target add/remove` modifies the `[tool.ppp.dependencies].platforms` array in the `pyproject.toml` of the current directory, and applies the same change to every workspace member listed there.
-- `target add` creates `src/<family>/__init__.py`, one per target family, in each affected package (not in the workspace root).
+- `target add` creates `src/<family>/<import name>/__init__.py`, one per target family, in each affected package (not in the workspace root). A package that still has the pre-#188 flat `src/main/__init__.py`, or whose `pyproject.toml` names no project, gets the flat `src/<family>/__init__.py` instead, so its build does not change. Tested by `CrossEnvTest` (`addPackageScaffoldsTheImportPackageInsideSrcMain`, `aScaffoldedPackageBuildsAsItsImportPackageAndBundlesOnlyItsFamily`, `targetAddKeepsFlatFamilyFoldersForAnOldFlatPackage`).
 - `pypackpack <package> target add/remove` finds the workspace member package by package name or path and adds/removes the target for that package.
 - Targets are normalized via `Platforms.normalizeTargetsOrThrow`.
 

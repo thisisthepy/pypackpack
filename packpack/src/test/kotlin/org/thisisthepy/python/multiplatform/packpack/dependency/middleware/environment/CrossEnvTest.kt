@@ -1,6 +1,10 @@
 package org.thisisthepy.python.multiplatform.packpack.dependency.middleware.environment
 
 import kotlinx.coroutines.runBlocking
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
+import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.Meson
 import org.thisisthepy.python.multiplatform.packpack.dependency.backend.BackendInterface
 import org.thisisthepy.python.multiplatform.packpack.dependency.backend.CrossSdistBuilder
 import org.thisisthepy.python.multiplatform.packpack.dependency.backend.MissingWheel
@@ -49,12 +53,12 @@ class CrossEnvTest {
                 readTargets(File(workspaceRoot, "src/core/pyproject.toml")),
             )
             assertFalse(File(workspaceRoot, "src/windows/__init__.py").exists())
-            assertTrue(File(workspaceRoot, "src/core/src/windows/__init__.py").exists())
+            assertTrue(File(workspaceRoot, "src/core/src/windows/core/__init__.py").exists())
             assertEquals(
                 listOf("x86_64-pc-windows-msvc", "aarch64-apple-darwin"),
                 readTargets(File(workspaceRoot, "packages/utils/pyproject.toml")),
             )
-            assertTrue(File(workspaceRoot, "packages/utils/src/windows/__init__.py").exists())
+            assertTrue(File(workspaceRoot, "packages/utils/src/windows/utils/__init__.py").exists())
         }
     }
 
@@ -78,7 +82,7 @@ class CrossEnvTest {
                 listOf("x86_64-pc-windows-msvc"),
                 readTargets(File(workspaceRoot, "src/core/pyproject.toml")),
             )
-            assertTrue(File(workspaceRoot, "src/core/src/windows/__init__.py").exists())
+            assertTrue(File(workspaceRoot, "src/core/src/windows/core/__init__.py").exists())
         }
     }
 
@@ -407,7 +411,7 @@ class CrossEnvTest {
                 listOf("x86_64-pc-windows-msvc"),
                 readTargets(File(workspaceRoot, "src/core/pyproject.toml")),
             )
-            assertTrue(File(workspaceRoot, "src/core/src/windows/__init__.py").exists())
+            assertTrue(File(workspaceRoot, "src/core/src/windows/core/__init__.py").exists())
             assertFalse(File(workspaceRoot, "src/windows/__init__.py").exists())
         }
     }
@@ -612,6 +616,91 @@ class CrossEnvTest {
 
     private fun readTargets(pyproject: File): List<String> {
         return TomlEditor(pyproject.readText()).getArray("tool.ppp.dependencies", "platforms")
+    }
+
+    @Test
+    fun addPackageScaffoldsTheImportPackageInsideSrcMain() {
+        withWorkspace(
+            """
+            [project]
+            name = "root"
+
+            [tool.ppp.dependencies]
+            platforms = ["aarch64-linux-android", "arm64-apple-ios"]
+            """.trimIndent(),
+        ) { workspaceRoot ->
+            val crossEnv = CrossEnv()
+            crossEnv.initialize(FakeBackend())
+
+            crossEnv.addPackage("packages/my-core", null, null).getOrThrow()
+
+            val pkg = File(workspaceRoot, "packages/my-core")
+            assertTrue(File(pkg, "src/main/my_core/__init__.py").isFile)
+            assertTrue(File(pkg, "src/android/my_core/__init__.py").isFile)
+            assertTrue(File(pkg, "src/ios/my_core/__init__.py").isFile)
+            assertFalse(File(pkg, "src/main/__init__.py").exists())
+            assertFalse(File(pkg, "src/android/__init__.py").exists())
+            assertTrue(File(pkg, "src/test/test_import.py").readText().contains("import my_core"))
+        }
+    }
+
+    @Test
+    fun aScaffoldedPackageBuildsAsItsImportPackageAndBundlesOnlyItsFamily() {
+        withWorkspace(
+            """
+            [project]
+            name = "root"
+
+            [tool.ppp.dependencies]
+            platforms = ["aarch64-linux-android", "arm64-apple-ios"]
+            """.trimIndent(),
+        ) { workspaceRoot ->
+            val crossEnv = CrossEnv()
+            crossEnv.initialize(FakeBackend())
+            crossEnv.addPackage("packages/core", null, null).getOrThrow()
+            val pkg = File(workspaceRoot, "packages/core")
+
+            assertEquals(
+                File(pkg, "src/main").canonicalPath,
+                Meson.resolvePythonSourceRoot(pkg)?.canonicalPath,
+            )
+
+            val result =
+                BundlerInterface
+                    .create(BundleType.RESOURCE)
+                    .bundle(BundleRequest(packageDir = pkg, target = "aarch64-linux-android"))
+                    .getOrThrow()
+            val python = File(result.outputDir, "python")
+            val top = python.listFiles().orEmpty().map { it.name }.sorted()
+            assertEquals(listOf("core"), top, "top level of the Android bundle")
+            assertTrue(File(python, "core/__init__.py").isFile)
+        }
+    }
+
+    @Test
+    fun targetAddKeepsFlatFamilyFoldersForAnOldFlatPackage() {
+        withWorkspace(
+            """
+            [project]
+            name = "root"
+
+            [tool.uv.workspace]
+            members = ["packages/core"]
+            """.trimIndent(),
+        ) { workspaceRoot ->
+            val pkg = File(workspaceRoot, "packages/core")
+            pkg.mkdirs()
+            File(pkg, "pyproject.toml").writeText("[project]\nname = \"core\"\n")
+            File(pkg, "src/main").mkdirs()
+            File(pkg, "src/main/__init__.py").writeText("")
+
+            val crossEnv = CrossEnv()
+            crossEnv.initialize(FakeBackend())
+            crossEnv.addTargets(null, listOf("aarch64-linux-android")).getOrThrow()
+
+            assertTrue(File(pkg, "src/android/__init__.py").isFile)
+            assertFalse(File(pkg, "src/android/core").exists())
+        }
     }
 
     private fun withWorkspace(
