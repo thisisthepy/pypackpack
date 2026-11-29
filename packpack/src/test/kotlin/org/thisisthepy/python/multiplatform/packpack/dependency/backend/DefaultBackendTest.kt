@@ -417,6 +417,22 @@ class DefaultBackendTest {
     // now consult before falling back to scanning pythonInstallRoot() directly.
 
     @Test
+    fun listPython_skipsRegisteredVersionWhosePathIsGone() {
+        val live = File(tempDir, "project/.venv")
+        live.mkdirs()
+        val registryRoot = File(tempDir, "registry")
+        val backend = TestDefaultBackend(registryRoot)
+        backend.register("3.13", live)
+        backend.register("3.15t", File(tempDir, "deleted-worktree/wasm32_emscripten"))
+
+        val result = backend.listPython()
+
+        // list, find and uninstall agree (#190): find rejects the entry whose directory is gone.
+        assertEquals("3.13", result.getOrThrow())
+        assertTrue(backend.findPython("3.15t").isFailure)
+    }
+
+    @Test
     fun findPython_findsVersionRegisteredOutsideInstallRoot() {
         val projectVenv = File(tempDir, "project/.venv")
         projectVenv.mkdirs()

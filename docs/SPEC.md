@@ -498,6 +498,7 @@ pypackpack python uninstall <python version>
 - These commands do not forward to `uv python`; they manage a separate, ppp-specific Python distribution instead.
 - They consult a registry file at `~/.pypackpack/python/registry.properties` (`version=absolutePath`, written by `install`) first, and fall back to scanning `~/.pypackpack/python/<version>` directly (so a directory placed straight under the install root, e.g. by hand, is still found without ever touching the registry).
 - A version containing a path separator is rejected.
+- `list` shows a registered version only while its path is an existing directory, the same rule `find` and `uninstall` apply, so a stale entry (its directory deleted) is neither listed nor found (#190). `list` does not edit the registry. Tested by `listPython_skipsRegisteredVersionWhosePathIsGone`.
 
 #### Installing a ppp Python distribution
 
