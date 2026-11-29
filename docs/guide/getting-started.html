@@ -59,12 +59,12 @@ ppp target add aarch64-linux-android arm64-apple-ios</code></pre>
 ├── pyproject.toml                 # [tool.ppp.dependencies].platforms, [tool.uv.workspace].members
 └── packages/core/
     ├── pyproject.toml
-    ├── src/main/__init__.py       # platform-common code
-    ├── src/android/__init__.py    # one directory per target family, from `target add`
-    ├── src/ios/__init__.py
+    ├── src/main/core/__init__.py      # the import package, platform-common code
+    ├── src/android/core/__init__.py   # one directory per target family, from `target add`
+    ├── src/ios/core/__init__.py
     ├── src/test/test_import.py
     └── build/{crossenv,packpack}/</code></pre>
-<div class="note"><p data-lang="en">Put your modules in a package directory such as <code>src/main/core/</code>. With only the scaffold's <code>src/main/__init__.py</code>, <code>ppp build</code> falls back to scanning <code>src/</code> and installs <code>main</code>, <code>android</code> and <code>ios</code> as top-level packages.</p><p data-lang="ko">모듈은 <code>src/main/core/</code> 같은 패키지 디렉터리에 두세요. 스캐폴드의 <code>src/main/__init__.py</code> 만 있으면 <code>ppp build</code> 가 <code>src/</code> 를 대신 훑어 <code>main</code>, <code>android</code>, <code>ios</code> 를 최상위 패키지로 설치합니다.</p></div>
+<div class="note"><p data-lang="en">Your modules go in the import package, <code>src/main/core/</code>; <code>src/android/core/</code> and <code>src/ios/core/</code> add or replace files for one target family. <code>ppp build</code> installs <code>core</code>, and a resource bundle for Android carries <code>core</code> with the Android files on top. A package made before this layout, with a flat <code>src/main/__init__.py</code>, keeps flat family folders and builds as before.</p><p data-lang="ko">모듈은 임포트 패키지 <code>src/main/core/</code> 에 둡니다. <code>src/android/core/</code>, <code>src/ios/core/</code> 는 한 타깃 계열의 파일을 더하거나 바꿉니다. <code>ppp build</code> 는 <code>core</code> 를 설치하고, Android 용 resource 번들은 <code>core</code> 위에 Android 파일을 얹어 담습니다. 이 레이아웃 이전에 만든 패키지 (평평한 <code>src/main/__init__.py</code>) 는 계열 폴더도 평평하게 유지하고 예전처럼 빌드됩니다.</p></div>
 </section>
 
 <section>

@@ -12,6 +12,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.findProjectRoot
 import org.thisisthepy.python.multiplatform.packpack.utils.readProjectName
 import org.thisisthepy.python.multiplatform.packpack.utils.readWorkspaceMembers
 import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlEditor
+import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlValue
 import java.io.File
 
 private const val PYPROJECT_FILE = "pyproject.toml"
@@ -514,8 +515,10 @@ class CrossEnv(
             "# ${packageSpec.name}\n",
         )
 
+        // The import package goes inside src/main (and src/<family>), the source roots the build and
+        // bundle scanners read (#188). A flat src/main/__init__.py made `src` the root instead.
         writeFileIfMissing(
-            File(packageDir, "src/main/__init__.py"),
+            File(packageDir, "src/main/$importName/__init__.py"),
             "",
         )
 
@@ -614,8 +617,29 @@ class CrossEnv(
             .map { Platforms.getPlatformFamily(it) }
             .distinct()
             .forEach { family ->
-                writeFileIfMissing(File(packageDir, "src/$family/__init__.py"), "")
+                writeFileIfMissing(File(packageDir, familyInitPath(packageDir, family)), "")
             }
+    }
+
+    /**
+     * Where `target add` puts a family's `__init__.py`: inside the import package
+     * (`src/<family>/<import name>/`), like `src/main/<import name>/` (#188). A package that still has the
+     * old flat `src/main/__init__.py`, or whose pyproject names no project, keeps the flat
+     * `src/<family>/__init__.py`, so its build does not change.
+     */
+    private fun familyInitPath(
+        packageDir: File,
+        family: String,
+    ): String {
+        val name =
+            File(packageDir, "pyproject.toml")
+                .takeIf { it.isFile }
+                ?.let { (TomlEditor(it.readText()).getValue("project", "name") as? TomlValue.String)?.value }
+                ?.takeIf { it.isNotBlank() }
+        if (name == null || File(packageDir, "src/main/__init__.py").isFile) {
+            return "src/$family/__init__.py"
+        }
+        return "src/$family/${name.toImportName()}/__init__.py"
     }
 
     private fun removeTargetsFromPackage(
