@@ -2,6 +2,7 @@ package org.thisisthepy.python.multiplatform.packpack.dependency.backend
 
 import org.junit.jupiter.api.io.TempDir
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.MesonCross
+import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.RustWasm
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.TargetPython
 import org.thisisthepy.python.multiplatform.packpack.compile.extension.CompileProcessResult
 import java.io.File
@@ -376,6 +377,41 @@ class CrossBuildTest {
         assertEquals(File(iosCross, "bin/cc").absolutePath, iosEnv["CC_aarch64_apple_ios"])
         val iosFlags = iosEnv["CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS"].orEmpty()
         assertTrue("-C link-arg=-F${slice.path} -C link-arg=-framework -C link-arg=Python" in iosFlags, iosFlags)
+    }
+
+    /**
+     * #82: a maturin sdist for wasm32-emscripten gets the same Rust environment as the Cargo backend's own crates
+     * (RustWasm: RUSTC_BOOTSTRAP, build-std, the runtime's ABI flags), with the wrappers around the cross build's emcc.
+     */
+    @Test
+    fun maturinForWasmGetsTheSameStableRustEnvironmentAsTheCargoBackend() {
+        val pkg = File(tempDir, "pkg-wasm").apply { mkdirs() }
+        val src = File(tempDir, "src-wasm/r-1.0").apply { mkdirs() }
+        val root = File(tempDir, "wasm32_emscripten/python")
+        val include = File(root, "include/python3.15t").apply { mkdirs(); File(this, "Python.h").writeText("") }
+        File(root, "lib/python3.15t").mkdirs()
+        File(root, "lib/python3.15t/_sysconfigdata_t_emscripten_wasm32-emscripten.py").writeText("build_time_vars = {}\n")
+        val cross = MesonCross(
+            TargetPython("wasm32-emscripten", include, ".cpython-315t-wasm32-emscripten.so", listOf("-sSIDE_MODULE=1")),
+            listOf("/emsdk/emcc", "-fwasm-exceptions"), listOf("/emsdk/em++", "-fwasm-exceptions"), listOf("/emsdk/emar"), "emscripten", null, "wasm32",
+        )
+        val calls = mutableListOf<Call>()
+        CrossSdistBuilder(
+            run = recordingRunner(calls, "maturin"),
+            fetch = { error("no network") },
+            installHostPython = { _, _, dir -> File(dir, "bin").mkdirs(); File(dir, "bin/python3").writeText(""); Result.success(Unit) },
+            crossFor = { _, _ -> cross },
+            hostTarget = { "aarch64-apple-darwin" },
+        ).buildSource(pkg, "wasm32-emscripten", src).getOrThrow()
+
+        val env = calls.single { it.command.getOrNull(2) == "build" }.env
+        assertEquals("--target wasm32-unknown-emscripten", env["MATURIN_PEP517_ARGS"])
+        val crossFiles = File(pkg, "build/packpack/cross/wasm32-emscripten/env/ppp-cross")
+        val expected = RustWasm.environment(
+            File(crossFiles, "bin/cc"), File(crossFiles, "bin/c++"), File(crossFiles, "bin/ar"), File(root, "lib"), "3.15",
+        )
+        expected.forEach { (k, v) -> assertEquals(v, env[k], k) }
+        assertEquals("#!/bin/sh\nexec /emsdk/emcc -fwasm-exceptions \"\$@\"\n", File(crossFiles, "bin/cc").readText())
     }
 
     /** #182: the arm64 simulator's Rust triple is `aarch64-apple-ios-sim`, not the canonical target's spelling. */

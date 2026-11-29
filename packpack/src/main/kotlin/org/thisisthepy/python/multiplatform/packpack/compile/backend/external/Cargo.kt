@@ -268,6 +268,7 @@ data class CargoEnvironment(
     val ndk: File? = null,
     val xcode: Boolean = false,
     val windowsMachine: String? = null,
+    val rustSrc: Boolean = false,
 ) {
     companion object {
         fun detect(): CargoEnvironment =
@@ -278,6 +279,7 @@ data class CargoEnvironment(
                 ndk = locateNdk(System.getenv()),
                 xcode = output("xcrun", "--sdk", "iphoneos", "--show-sdk-path") != null,
                 windowsMachine = windowsMachineTarget(),
+                rustSrc = output("rustup", "component", "list", "--installed")?.lines()?.any { it.trim().startsWith("rust-src") } == true,
             )
 
         /**
@@ -374,6 +376,10 @@ const val IOS_DEPLOYMENT_TARGET = "13.0"
 open class Cargo(
     private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> Result<String> = ::runCommand,
     environment: CargoEnvironment? = null,
+    private val wasmCross: (packageDir: File) -> MesonCross = { pkg ->
+        MesonCross.forTarget(pkg, "wasm32-emscripten", Platforms.detectHostTarget())
+            ?: throw IllegalStateException("wasm32-emscripten has no cross build.")
+    },
 ) {
     private val environment by lazy { environment ?: CargoEnvironment.detect() }
 
