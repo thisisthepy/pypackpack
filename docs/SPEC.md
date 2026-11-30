@@ -97,7 +97,7 @@ Recorded 2026-10-04 (#70); `docs/INTENT.md` §4 has the sources.
     re-enable the GIL when it is imported. The build warns, naming the module and saying that it
     re-enables the GIL, because the app would otherwise silently run with the GIL. Implemented for the
     `resource` bundle (see *GIL warning*).
-- WASM (`wasm32-emscripten`, wheels tagged `cp315-cp315t-pyemscripten_2026_0_wasm32`, PEP 783's platform tag that python-multiplatform's 3.15t runtime reports from its sysconfig, built with Emscripten 5.0.3 (#82; team lead 2026-11-27)) is in the first release's scope. `python install 3.15t wasm32-emscripten` installs the interim runtime (see *Installing a ppp Python distribution*). C extensions compile for it with Emscripten 5.0.3 (the native compile slot's `EMSCRIPTEN` toolchain, below); Rust crates do not yet (#82);
+- WASM (`wasm32-emscripten`, wheels tagged `cp315-cp315t-pyemscripten_2026_0_wasm32`, PEP 783's platform tag that python-multiplatform's 3.15t runtime reports from its sysconfig, built with Emscripten 5.0.3 (#82; team lead 2026-11-27)) is in the first release's scope. `python install 3.15t wasm32-emscripten` installs the interim runtime (see *Installing a ppp Python distribution*). C extensions compile for it with Emscripten 5.0.3 (the native compile slot's `EMSCRIPTEN` toolchain, below), and Rust crates and maturin sdists on stable Rust (see *Rust extension modules (Cargo backend)*, wasm32-emscripten, #82);
   the target's ABI follows our own 3.15t pthreads build from python-multiplatform #175.
 - `build` bundles: it takes the bundle as an argument (see *Package build*; #81). There is no `bundle`
   command.
@@ -925,8 +925,8 @@ macOS.
 - **`PATH`:** the build runs with the environment's `bin` first on `PATH`, so the build requirements' programs
   (Cython, meson, ninja, maturin's binary) are the environment's, not the machine's (#168: a Homebrew Cython 0.29
   made meson reject numpy's `cython`; maturin's hooks found no `maturin`).
-- **maturin** (#168): an sdist whose backend is `maturin` is cross-compiled by Cargo, for Android only
-  (`aarch64-linux-android`, `x86_64-linux-android`, which are also Rust's triples). The build adds
+- **maturin** (#168): an sdist whose backend is `maturin` is cross-compiled by Cargo, for Android
+  (`aarch64-linux-android`, `x86_64-linux-android`, which are also Rust's triples), iOS and wasm32-emscripten (below). The build adds
   `MATURIN_PEP517_ARGS = "--target <triple>"`, `PYO3_CROSS_LIB_DIR` (the target CPython's library directory,
   whose `_sysconfigdata` gives PyO3 the free-threaded ABI), `PYO3_CROSS_PYTHON_VERSION` (`3.15`),
   `PYO3_CROSS_PYTHON_IMPLEMENTATION = CPython`, Cargo's `CARGO_TARGET_<TRIPLE>_LINKER` and the `cc` crate's
@@ -943,6 +943,10 @@ macOS.
   half), `maturinForTheIosSimulatorUsesItsRustTriple`; real build `CrossSdistRealBuildTest` on a macOS host (CI's
   `real-builds-host`, which adds the `aarch64-apple-ios-sim` target): wheel `cp315t-ios_13_0_arm64_iphonesimulator`, an
   arm64 Mach-O. Run locally (2026-11-27): passed.
+  **wasm32-emscripten** (#82; owner via the team lead 2026-11-30; stable Rust): `MATURIN_PEP517_ARGS = "--target
+  wasm32-unknown-emscripten"` plus the Cargo backend's own `RustWasm.environment` (see *Rust extension modules*,
+  wasm32-emscripten), around the cross build's emcc wrappers. `CrossBuildTest.maturinForWasmGetsTheSameStableRustEnvironmentAsTheCargoBackend`;
+  real build `CrossSdistRealBuildTest` (`safetensors builds from its sdist for wasm32-emscripten on stable Rust`, run locally 2026-11-30).
 - **iOS compiler shims** (#182): meson-python adds its own iOS cross file naming CPython's iOS compiler shims
   (`<target>-clang`, `-clang++`, `-cpp`, `-ar`, `-strip`, which CPython's Apple build puts on `PATH`), so the cross
   environment writes them into its `bin` (first on `PATH`), running the cross build's `xcrun` commands. Without them
@@ -1083,7 +1087,7 @@ Limitation
 
 - `--level` changes only directory names (the levels act in the bundlers). `--target` cross-compiles (#155): a target that is not this machine's builds with a Meson cross file (`build/packpack/meson-cross-<target>.ini`, `compile/backend/external/MesonCross.kt`) and the native slot's compilers for it (zig cc for Linux, the NDK for Android, `xcrun --sdk` for iOS; Windows only on its own machine), against the target's CPython found where `pypackpack python install 3.15t <target>` puts it (`TargetPython.kt`, the Cargo backend's layout). Meson cannot run the target interpreter, so that `meson.build` names the target's headers and `EXT_SUFFIX` with `shared_module` and `install_data` instead of `import('python')`. Tests: `MesonCrossTest`, `DefaultBackendTest.compile_crossBuildsANonHostTargetAndRefusesAnUnknownOne`; a real aarch64 Linux build in CI is `MesonCrossRealBuildTest` (test.yml `real-builds`).
 - `--target` is normalized to its canonical triple (an alias such as `android_24_arm64` is accepted) before anything runs, so the output lands in `dist/<canonical target>/...` where the bundlers look; an unknown target is refused.
-- Only the Meson and Cargo backends are implemented; the MSVC/XCode/Emscripten backend adapters and the minification middleware are empty placeholder files (Clang and NDK are the native slot's adapters; TypedPython, not Nuitka, Cython or Lpython, generates the C it compiles), so C/C++ extensions (Meson, any target #155 lists) and Rust extensions (Cargo: host, Linux manylinux, Windows on its own machine, Android, iOS) compile, and there is no pure-Python compilation/optimization/minification.
+- Only the Meson and Cargo backends are implemented; the MSVC/XCode/Emscripten backend adapters and the minification middleware are empty placeholder files (Clang and NDK are the native slot's adapters; TypedPython, not Nuitka, Cython or Lpython, generates the C it compiles), so C/C++ extensions (Meson, any target #155 lists) and Rust extensions (Cargo: host, Linux manylinux, Windows on its own machine, Android, iOS, wasm32-emscripten) compile, and there is no pure-Python compilation/optimization/minification.
 - A second compile without `--overwrite` fails on the existing `meson.build` (see `--overwrite` above).
 
 Package metadata (#159). The sheet: "패키지의 pyproject.toml에 빌드해야 할 의존성 패키지의 범위 기술 필요 (기본적으로는
@@ -1108,7 +1112,7 @@ Not yet implemented (target). Status: planned, in 1.0 (#158, blocked on a server
 
 #### Rust extension modules (Cargo backend)
 
-Status: implemented for the host (stage 1, #92), Linux cross-build (`manylinux_2_17`, #138), Android and iOS (stage 2, #94), ABI / feature configuration (#135), and Windows on its own machine (#150): `compile/backend/external/Cargo.kt`;
+Status: implemented for the host (stage 1, #92), Linux cross-build (`manylinux_2_17`, #138), Android and iOS (stage 2, #94), ABI / feature configuration (#135), Windows on its own machine (#150), and wasm32-emscripten (#82): `compile/backend/external/Cargo.kt`, `RustWasm.kt`;
 `packpack/.../compile/backend/external/CargoTest.kt` (discovery both ways and its refusals, `[tool.ppp.rust]` ABI and feature options, torchnative's
 layout, the maturin and cargo commands and environments per target, the placement, every refusal) and
 `CargoRealBuildTest.kt` (real builds, run with `PPP_CARGO_REAL_BUILD=1`: the host crate imported on 3.15t
@@ -1222,6 +1226,45 @@ naming that command, before anything builds.
 Limitation
 
 - Cargo writes `Cargo.lock` beside the crate's `Cargo.toml`, as it always does.
+
+##### wasm32-emscripten on stable Rust (implemented, #82)
+
+Owner, relayed by the team lead 2026-11-30: keep maturin (pypackpack documents how to write build recipes for
+it), use no nightly toolchain; give stable Rust `RUSTC_BOOTSTRAP=1`, rebuild the standard library with
+`build-std`, and pass the settings as environment variables so a package's own crate (this backend) and a
+third-party maturin sdist (*Cross build environment*, maturin) build the same way. `RustWasm.environment` is that
+one environment:
+
+- `RUSTC_BOOTSTRAP=1` and `CARGO_UNSTABLE_BUILD_STD=std,panic_abort`. Needs the `rust-src` component
+  (`rustup component add rust-src`) and the `wasm32-unknown-emscripten` target; either missing is refused before
+  maturin runs, naming the command.
+- `CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS = -C target-feature=+atomics,+bulk-memory` plus
+  `-C link-arg=` for `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -pthread` (the runtime's ABI flags, as the C side).
+  The atomics are what make the module load: a module built without them (the prebuilt std) fails in the 3.15t
+  runtime with `LinkError: ... mismatch in shared state of memory, declared = 0, imported = 1` (measured
+  2026-11-30, Rust 1.98.0, maturin 1.15.0). Rust 1.98 unwinds with wasm exceptions on Emscripten by default (the
+  module imports the `__cpp_exception` tag and no `invoke_*`); the `-Z emscripten-wasm-eh` option no longer exists.
+- Cargo's linker and the `cc` crate's `CC_` / `CXX_` / `AR_` are Emscripten's (the target's cross build, which
+  checks Emscripten 5.0.3), each behind a one-line script (`build/packpack/cargo/wasm32-emscripten/bin` here).
+- `PYO3_CROSS_LIB_DIR` (the wasm CPython's `lib`, holding `python3.15t/_sysconfigdata_*.py`),
+  `PYO3_CROSS_PYTHON_VERSION`, `PYO3_CROSS_PYTHON_IMPLEMENTATION = CPython`, and
+  `MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION = 2026_0`: without it maturin 1.15 tags the wheel
+  `emscripten_5_0_3_wasm32` instead of PEP 783's `pyemscripten_2026_0_wasm32`.
+- maturin runs with `--target wasm32-unknown-emscripten` and no interpreter. The default `abi3t` gives
+  `core/_fast.abi3t.so`, which the runtime imports (its `EXTENSION_SUFFIXES` hold `.abi3t.so`).
+
+Status: `CargoTest` (`wasm32-emscripten builds with maturin on stable Rust with build-std and the runtime's ABI`,
+`wasm32-emscripten without its Rust target or rust-src is refused before maturin runs`);
+`CrossBuildTest.maturinForWasmGetsTheSameStableRustEnvironmentAsTheCargoBackend`; real builds, run locally
+2026-11-30 and not in CI (`PPP_WASM_REAL_BUILD`): `CargoRealBuildTest` (a PyO3 0.30 crate, wheel
+`cp315-abi3.abi3t-pyemscripten_2026_0_wasm32`, imported in the 3.15t runtime under node: `answer() == 42`, a
+Rust panic raised as `PanicException`, the GIL off) and `CrossSdistRealBuildTest` (safetensors 0.8.0 from its
+sdist; by hand in the runtime it deserializes a tensor and raises `SafetensorError` on bad input).
+
+The iOS path here runs `cargo rustc`, not maturin, so it ignores a `[tool.maturin]` table in the crate's
+`pyproject.toml` (checked 2026-11-30: `features = ["myfeat"]` there is applied by maturin and not by the iOS
+build). Use `[tool.ppp.rust]` for features and ABI on every target. A maturin sdist built for iOS in the cross
+build environment does go through maturin, which reads it.
 
 ##### The plan and the decisions
 

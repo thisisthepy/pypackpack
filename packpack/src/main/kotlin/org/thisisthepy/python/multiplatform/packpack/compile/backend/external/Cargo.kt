@@ -405,14 +405,15 @@ open class Cargo(
             val ios = IOS_TARGETS[canonical]
             val linuxCross = LINUX_CROSS_TARGETS[canonical]?.takeIf { canonical != host }
             val windowsDir = WINDOWS_DIRS[canonical]?.takeIf { canonical != host }
+            val wasm = canonical == "wasm32-emscripten"
             if (windowsDir != null) {
                 require(canonical == environment.windowsMachine) {
                     "Rust crates build for $canonical only on a $canonical machine (no Windows cross toolchain, " +
                         "owner decision 2026-11-19); this machine is ${environment.windowsMachine ?: host}."
                 }
             }
-            require(canonical == host || android != null || ios != null || linuxCross != null || windowsDir != null) {
-                "Rust crates build for the host ($host), Linux (manylinux), Windows on its own machine, Android and iOS; " +
+            require(canonical == host || android != null || ios != null || linuxCross != null || windowsDir != null || wasm) {
+                "Rust crates build for the host ($host), Linux (manylinux), Windows on its own machine, Android, iOS and wasm32-emscripten; " +
                     "$canonical is not yet supported by the Cargo backend."
             }
             check(environment.cargo) { "cargo is not on PATH. Install Rust with rustup (https://rustup.rs), then build again." }
@@ -422,7 +423,7 @@ open class Cargo(
             val interpreter =
                 if (windowsDir != null) {
                     windowsTargetInterpreter(pkg, canonical, windowsDir)
-                } else if (ios == null && android == null && linuxCross == null) {
+                } else if (ios == null && android == null && linuxCross == null && !wasm) {
                     findVenvInterpreter(pkg) ?: throw IllegalStateException(
                         "No Python interpreter under a '.venv' above $pkg to build the Rust crates against. " +
                             "Run `pypackpack python install 3.15t` first.",
@@ -441,6 +442,7 @@ open class Cargo(
                     linuxCross != null -> crates.associateWith {
                         linuxCrossEnvironment(pkg, canonical, linuxCross, it.abi)
                     }
+                    wasm -> crates.associateWith { wasmEnvironment(pkg, it.abi) }
                     else -> crates.associateWith { emptyMap() }
                 }
 
@@ -460,7 +462,9 @@ open class Cargo(
                     out,
                     File(pkg, "build/packpack/cargo/target"),
                     buildType == "release",
-                    rustTarget = linuxCross?.rustTriple ?: canonical.takeIf { android != null || windowsDir != null },
+                    rustTarget = linuxCross?.rustTriple
+                        ?: RustWasm.RUST_TRIPLE.takeIf { wasm }
+                        ?: canonical.takeIf { android != null || windowsDir != null },
                     zig = linuxCross != null,
                     compatibility = linuxCross?.compatibility,
                 )
@@ -557,6 +561,33 @@ open class Cargo(
         val dir = File(sitePackages, crate.module.substringBeforeLast('.', "").replace('.', '/'))
         dir.mkdirs()
         return File(dir, fileName).also { dylib.copyTo(it, overwrite = true) }
+    }
+
+    /**
+     * The environment for `wasm32-emscripten` (#82): [RustWasm]'s, the one the cross build environment gives a maturin
+     * sdist, with Emscripten's compilers from the target's cross build (its version checked there) behind scripts in
+     * `build/packpack/cargo/wasm32-emscripten/bin`.
+     */
+    private fun wasmEnvironment(
+        pkg: File,
+        abi: PyO3Abi,
+    ): Map<String, String> {
+        check(RustWasm.RUST_TRIPLE in environment.rustTargets) {
+            "The Rust target ${RustWasm.RUST_TRIPLE} is not installed. Run `rustup target add ${RustWasm.RUST_TRIPLE}`, then build again."
+        }
+        check(environment.rustSrc) {
+            "wasm32-emscripten rebuilds Rust's standard library (build-std), which needs its source. " +
+                "Run `rustup component add rust-src`, then build again."
+        }
+        val cross = wasmCross(pkg)
+        val bin = File(pkg, "build/packpack/cargo/wasm32-emscripten/bin")
+        return RustWasm.environment(
+            RustWasm.wrapper(File(bin, "cc"), cross.c),
+            RustWasm.wrapper(File(bin, "c++"), cross.cpp),
+            RustWasm.wrapper(File(bin, "ar"), cross.ar),
+            RustWasm.pythonLib(cross.target),
+            abi.crossPythonVersion,
+        )
     }
 
     /** The cross-compile environment for an Android [triple]: the NDK's clang and the target Python's libpython. */

@@ -308,7 +308,7 @@ class CargoTest {
         assertEquals("std,panic_abort", env["CARGO_UNSTABLE_BUILD_STD"])
         val rustflags = env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS"].orEmpty()
         assertTrue("-C target-feature=+atomics,+bulk-memory" in rustflags, rustflags)
-        assertTrue("-Z emscripten-wasm-eh" in rustflags, rustflags)
+        assertEquals("2026_0", env["MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION"], "the wheel carries PEP 783's tag")
         Emscripten.ABI_FLAGS.forEach { assertTrue("-C link-arg=$it" in rustflags, rustflags) }
         assertEquals(File(pkg, "wasm32_emscripten/python/lib").path, env["PYO3_CROSS_LIB_DIR"])
         assertEquals("3.15", env["PYO3_CROSS_PYTHON_VERSION"])

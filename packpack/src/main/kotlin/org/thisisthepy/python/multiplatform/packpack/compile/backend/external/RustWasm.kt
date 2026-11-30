@@ -1,5 +1,6 @@
 package org.thisisthepy.python.multiplatform.packpack.compile.backend.external
 
+import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import java.io.File
 
 /**
@@ -7,11 +8,13 @@ import java.io.File
  * environment (a third-party sdist whose PEP 517 backend is maturin), so both build the same way.
  *
  * Owner, relayed by the team lead 2026-11-30: keep maturin, use no nightly toolchain. Stable Rust is given
- * `RUSTC_BOOTSTRAP=1`, which lets it accept the `-Z` options maturin adds for Emscripten
- * (`-Z link-native-libraries=no`) and the ones below. The runtime is CPython 3.15t with pthreads on PEP 783's
- * wasm exception ABI ([Emscripten.ABI_FLAGS]), so the Rust standard library is rebuilt for it (`build-std`,
- * through `CARGO_UNSTABLE_BUILD_STD`, which needs the `rust-src` component) with shared-memory atomics and
- * wasm exceptions; the prebuilt `wasm32-unknown-emscripten` std has neither.
+ * `RUSTC_BOOTSTRAP=1`, which lets it accept the unstable options maturin passes for Emscripten and
+ * `build-std`. The runtime is CPython 3.15t with pthreads, so its memory is shared: the Rust standard library is
+ * rebuilt (`CARGO_UNSTABLE_BUILD_STD`, which needs the `rust-src` component) with atomics and bulk memory, which
+ * the prebuilt `wasm32-unknown-emscripten` std lacks. Without them the module fails to load ("mismatch in shared
+ * state of memory", checked 2026-11-30 with Rust 1.98.0). Rust 1.98 already unwinds with wasm exceptions on
+ * Emscripten (the module imports `__cpp_exception`, no `invoke_*`), the runtime's ABI ([Emscripten.ABI_FLAGS]),
+ * which the link takes too.
  */
 object RustWasm {
     /** Rust's triple for pypackpack's `wasm32-emscripten`. */
@@ -22,12 +25,9 @@ object RustWasm {
     /** What `CARGO_UNSTABLE_BUILD_STD` rebuilds. */
     const val BUILD_STD: String = "std,panic_abort"
 
-    /**
-     * Rust's flags for the runtime's ABI: shared-memory atomics (pthreads) and bulk memory, wasm exceptions for
-     * unwinding (`-Z emscripten-wasm-eh`), and the same exception and longjmp ABI at the link as the C side.
-     */
+    /** Rust's flags for the runtime: shared-memory atomics and bulk memory, and the C side's exception, longjmp and pthread link. */
     val RUSTFLAGS: List<String> =
-        listOf("-C", "target-feature=+atomics,+bulk-memory", "-Z", "emscripten-wasm-eh") +
+        listOf("-C", "target-feature=+atomics,+bulk-memory") +
             (Emscripten.ABI_FLAGS + "-pthread").flatMap { listOf("-C", "link-arg=$it") }
 
     /**
@@ -53,6 +53,8 @@ object RustWasm {
             "PYO3_CROSS_LIB_DIR" to pythonLib.absolutePath,
             "PYO3_CROSS_PYTHON_VERSION" to pythonVersion,
             "PYO3_CROSS_PYTHON_IMPLEMENTATION" to "CPython",
+            // maturin tags the wheel with PEP 783's platform (pyemscripten_2026_0_wasm32), not emscripten_<emcc version>.
+            "MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION" to Platforms.PYEMSCRIPTEN_PLATFORM_VERSION,
         )
 
     /** The target CPython's `lib` directory: the sibling of `include/` that holds `python3.Xt/_sysconfigdata_*.py`. */
