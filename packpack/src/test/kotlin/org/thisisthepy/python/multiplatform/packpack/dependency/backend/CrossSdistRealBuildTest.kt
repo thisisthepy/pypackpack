@@ -165,8 +165,7 @@ class CrossSdistRealBuildTest {
      */
     @Test
     fun `tokenizers builds from its sdist for wasm32-emscripten on stable Rust`() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for wasm")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for wasm")
         setUp("wasm32-emscripten", "wasm32_emscripten", Platforms.getPlatformFamily(Platforms.detectHostTarget()))
 
         val wheel = CrossSdistBuilder().buildFromPyPI(pkg, "wasm32-emscripten", "tokenizers==0.23.3", emptyList()).getOrThrow()
