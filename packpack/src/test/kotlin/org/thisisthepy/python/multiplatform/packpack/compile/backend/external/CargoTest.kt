@@ -142,7 +142,8 @@ class CargoTest {
         ndk: File? = null,
         xcode: Boolean = true,
         windowsMachine: String? = null,
-    ) = CargoEnvironment(cargo = cargo, uv = uv, rustTargets = rustTargets, ndk = ndk, xcode = xcode, windowsMachine = windowsMachine)
+        rustSrc: Boolean = false,
+    ) = CargoEnvironment(cargo = cargo, uv = uv, rustTargets = rustTargets, ndk = ndk, xcode = xcode, windowsMachine = windowsMachine, rustSrc = rustSrc)
 
     private fun venv() = write(".venv/bin/python3")
 
@@ -259,6 +260,80 @@ class CargoTest {
         val other = Cargo(run = maturin, environment = available()).build(pkg, windows, "debug", destdir).exceptionOrNull()?.message.orEmpty()
         assertTrue(windows in other && "only on a $windows machine" in other, other)
 
+        assertTrue(calls.isEmpty(), "$calls")
+    }
+
+    // wasm32-emscripten (#82)
+
+    /** A wasm target CPython laid out as the runtime archive is (`python/{include/python3.15t,lib/python3.15t}`), and emcc. */
+    private fun wasmCross(): MesonCross {
+        val root = File(pkg, "wasm32_emscripten/python")
+        val include = File(root, "include/python3.15t").apply { mkdirs(); File(this, "Python.h").writeText("") }
+        File(root, "lib/python3.15t/_sysconfigdata_t_emscripten_wasm32-emscripten.py").apply { parentFile.mkdirs() }
+            .writeText("build_time_vars = {'EXT_SUFFIX': '.cpython-315t-wasm32-emscripten.so', 'Py_GIL_DISABLED': 1}\n")
+        val flags = Emscripten.ABI_FLAGS + listOf("-pthread", "-fPIC")
+        return MesonCross(
+            TargetPython("wasm32-emscripten", include, ".cpython-315t-wasm32-emscripten.so", listOf("-sSIDE_MODULE=1")),
+            listOf("/emsdk/emcc") + flags, listOf("/emsdk/em++") + flags, listOf("/emsdk/emar"), "emscripten", null, "wasm32",
+        )
+    }
+
+    /**
+     * #82, owner via the team lead 2026-11-30: maturin on stable Rust, given RUSTC_BOOTSTRAP=1 so its Emscripten
+     * `-Z` options pass, the standard library rebuilt (build-std) with atomics, bulk memory and wasm exceptions,
+     * Emscripten's compilers with the runtime's ABI flags, and PyO3 reading the wasm CPython's sysconfig.
+     */
+    @Test
+    fun `wasm32-emscripten builds with maturin on stable Rust with build-std and the runtime's ABI`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val cross = wasmCross()
+        val calls = mutableListOf<List<String>>()
+        val envs = mutableListOf<Map<String, String>>()
+
+        val placed = Cargo(
+            run = fakeMaturin("_fast/_fast.cpython-315t-wasm32-emscripten.so", calls = calls, envs = envs),
+            environment = available(rustTargets = setOf("wasm32-unknown-emscripten"), rustSrc = true),
+            wasmCross = { cross },
+        ).build(pkg, "wasm32-emscripten", "release", destdir).getOrThrow()
+
+        val command = calls.single()
+        assertEquals(listOf("uv", "tool", "run", "--from", "maturin==$MATURIN_VERSION", "maturin", "build"), command.take(7))
+        assertEquals(listOf("--target", "wasm32-unknown-emscripten"), command.subList(command.indexOf("--target"), command.indexOf("--target") + 2))
+        assertFalse("--interpreter" in command, "the target Python is given through PYO3_CROSS_LIB_DIR, not run")
+        val env = envs.single()
+        assertEquals("1", env["RUSTC_BOOTSTRAP"])
+        assertEquals("std,panic_abort", env["CARGO_UNSTABLE_BUILD_STD"])
+        val rustflags = env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS"].orEmpty()
+        assertTrue("-C target-feature=+atomics,+bulk-memory" in rustflags, rustflags)
+        assertEquals("2026_0", env["MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION"], "the wheel carries PEP 783's tag")
+        Emscripten.ABI_FLAGS.forEach { assertTrue("-C link-arg=$it" in rustflags, rustflags) }
+        assertEquals(File(pkg, "wasm32_emscripten/python/lib").path, env["PYO3_CROSS_LIB_DIR"])
+        assertEquals("3.15", env["PYO3_CROSS_PYTHON_VERSION"])
+        val cc = File(env.getValue("CC_wasm32_unknown_emscripten"))
+        assertEquals(cc.path, env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER"])
+        assertTrue(cc.readText().startsWith("#!/bin/sh\nexec /emsdk/emcc -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -pthread -fPIC "), cc.readText())
+        assertEquals(listOf(File(sitePackages, "core/_fast.cpython-315t-wasm32-emscripten.so")), placed)
+    }
+
+    @Test
+    fun `wasm32-emscripten without its Rust target or rust-src is refused before maturin runs`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val cross = wasmCross()
+        val calls = mutableListOf<List<String>>()
+        val maturin = fakeMaturin("_fast/_fast.so", calls = calls)
+
+        val noTarget = Cargo(run = maturin, environment = available(rustTargets = emptySet(), rustSrc = true), wasmCross = { cross })
+            .build(pkg, "wasm32-emscripten", "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("rustup target add wasm32-unknown-emscripten" in noTarget, noTarget)
+        val noSrc = Cargo(run = maturin, environment = available(rustTargets = setOf("wasm32-unknown-emscripten"), rustSrc = false), wasmCross = { cross })
+            .build(pkg, "wasm32-emscripten", "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("rustup component add rust-src" in noSrc, noSrc)
         assertTrue(calls.isEmpty(), "$calls")
     }
 

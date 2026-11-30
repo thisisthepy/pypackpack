@@ -6,6 +6,7 @@ import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.AN
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.IOS_TARGETS
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.LINUX_CROSS_TARGETS
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.MesonCross
+import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.RustWasm
 import org.thisisthepy.python.multiplatform.packpack.compile.extension.CompileProcessResult
 import org.thisisthepy.python.multiplatform.packpack.compile.extension.runCompileProcess
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
@@ -463,14 +464,21 @@ open class CrossSdistBuilder(
         canonicalTarget: String,
     ): Map<String, String> {
         val ios = IOS_TARGETS[canonicalTarget]
-        require(canonicalTarget in ANDROID_RUST_TARGETS || ios != null) {
-            "pypackpack cross-builds maturin (Rust) sdists for Android (${ANDROID_RUST_TARGETS.joinToString()}) and iOS " +
-                "(${IOS_TARGETS.keys.joinToString()}); $canonicalTarget is neither. Build that package for $canonicalTarget elsewhere and install its wheel."
+        val wasm = canonicalTarget == "wasm32-emscripten"
+        require(canonicalTarget in ANDROID_RUST_TARGETS || ios != null || wasm) {
+            "pypackpack cross-builds maturin (Rust) sdists for Android (${ANDROID_RUST_TARGETS.joinToString()}), iOS " +
+                "(${IOS_TARGETS.keys.joinToString()}) and wasm32-emscripten; $canonicalTarget is none of them. " +
+                "Build that package for $canonicalTarget elsewhere and install its wheel."
         }
         val dir = env.config.parentFile
         val cc = wrapper(File(dir, "bin/cc"), cross.c)
         val cxx = wrapper(File(dir, "bin/c++"), cross.cpp)
         val ar = wrapper(File(dir, "bin/ar"), cross.ar)
+        if (wasm) {
+            // #82: the Cargo backend's own wasm environment (RustWasm), so a maturin sdist and a package's crate build alike.
+            return linkedMapOf("MATURIN_PEP517_ARGS" to "--target ${RustWasm.RUST_TRIPLE}") +
+                RustWasm.environment(cc, cxx, ar, RustWasm.pythonLib(cross.target), pythonVersion.removeSuffix("t"))
+        }
         val lib = cross.target.libDir ?: throw IllegalStateException("The CPython for $canonicalTarget names no library directory.")
         // #182: Rust's iOS triples differ from pypackpack's (aarch64-apple-ios-sim), and a simulator slice holds lib-arm64
         // and lib-x86_64, so PyO3 reads the target architecture's own directory.
