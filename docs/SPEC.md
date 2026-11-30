@@ -1261,10 +1261,32 @@ Status: `CargoTest` (`wasm32-emscripten builds with maturin on stable Rust with 
 Rust panic raised as `PanicException`, the GIL off) and `CrossSdistRealBuildTest` (safetensors 0.8.0 from its
 sdist; by hand in the runtime it deserializes a tensor and raises `SafetensorError` on bad input).
 
-The iOS path here runs `cargo rustc`, not maturin, so it ignores a `[tool.maturin]` table in the crate's
-`pyproject.toml` (checked 2026-11-30: `features = ["myfeat"]` there is applied by maturin and not by the iOS
-build). Use `[tool.ppp.rust]` for features and ABI on every target. A maturin sdist built for iOS in the cross
-build environment does go through maturin, which reads it.
+##### `[tool.maturin]` in a crate's `pyproject.toml` (implemented)
+
+Team lead 2026-11-30: the iOS `cargo rustc` path reads the `[tool.maturin]` settings that change the build too, so
+every target gives the same result; what cannot be read is warned about or refused, by name.
+
+Two measurements (2026-11-30, maturin 1.15.0) made this pypackpack's job on every path, not only iOS: `cargo rustc`
+reads no `pyproject.toml` (a crate whose `[tool.maturin] features = ["myfeat"]` gates a `compile_error!` failed on
+iOS), and maturin drops the table's `features` once the command line has `--features`, which pypackpack always
+passes (`pyo3/abi3t-py315`). So `MaturinSettings.read` reads the table beside the crate's `Cargo.toml` and
+`RustCrate.cargoOptions` passes it to maturin and to `cargo rustc` alike:
+
+- Applied: `features` (after the ABI's and `[tool.ppp.rust]`'s), `all-features`, `no-default-features`,
+  `profile` (`--profile <name>`, instead of `--release`; the iOS dylib is read from `target/<triple>/<profile>`,
+  `dev`/`test` being `debug`), `config` (`--config`), `unstable-flags` (`-Z`), `locked`, `frozen`, `offline`,
+  `rustc-args` (after `--`), `strip` (maturin `--strip`; `-C strip=symbols` on iOS). `module-name` and
+  `bindings` are checked: `module-name` must be the module pypackpack places the crate at, `bindings` `pyo3`.
+- Warned, naming the keys: `python-source`, `python-packages`, `include`, `exclude`, `data`, `sdist-generator`,
+  `sdist-include`, `compatibility`, `skip-auditwheel`, `auditwheel`, `editable-profile`, `use-base-python`,
+  `target-dir`. They shape maturin's own wheel or sdist; pypackpack places the one extension file.
+- Refused, naming the key: `manifest-path`, any other key, a sub-table (`[tool.maturin.target.<triple>]`), and a
+  value of the wrong type.
+
+Status: `CargoTest` (`tool maturin settings that change the extension reach maturin and the ios cargo build alike`,
+`tool maturin keys that do not change the extension are named in a warning`, `tool maturin keys that cannot be
+honoured on every target are refused by name`). A third-party maturin sdist (*Cross build environment*) is built by
+maturin through PEP 517 with no pypackpack command line, so maturin reads its table itself.
 
 ##### The plan and the decisions
 
