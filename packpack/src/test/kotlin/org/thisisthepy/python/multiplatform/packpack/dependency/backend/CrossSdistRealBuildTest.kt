@@ -158,6 +158,28 @@ class CrossSdistRealBuildTest {
         }
     }
 
+    /**
+     * #82: tokenizers, a heavier PyO3 sdist (abi3, onig and esaxx C/C++ sources through the `cc` crate), builds for
+     * wasm32-emscripten the same way: stable Rust with RustWasm's environment, `pyemscripten_2026_0_wasm32`, a side
+     * module. Its C and C++ objects must reach emcc through `CC_`/`CXX_wasm32_unknown_emscripten`.
+     */
+    @Test
+    fun `tokenizers builds from its sdist for wasm32-emscripten on stable Rust`() {
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for wasm")
+        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        setUp("wasm32-emscripten", "wasm32_emscripten", Platforms.getPlatformFamily(Platforms.detectHostTarget()))
+
+        val wheel = CrossSdistBuilder().buildFromPyPI(pkg, "wasm32-emscripten", "tokenizers==0.23.3", emptyList()).getOrThrow()
+
+        assertTrue(wheel.name.startsWith("tokenizers-0.23.3-") && wheel.name.endsWith("-pyemscripten_2026_0_wasm32.whl"), wheel.name)
+        ZipFile(wheel).use { zip ->
+            val entry = zip.entries().asSequence().single { it.name.startsWith("tokenizers/tokenizers.") && it.name.endsWith(".so") }
+            val so = zip.getInputStream(entry).use { it.readBytes() }
+            assertEquals(listOf(0, 'a'.code, 's'.code, 'm'.code), so.take(4).map { it.toInt() and 0xff }, "wasm magic")
+            assertTrue(String(so, Charsets.ISO_8859_1).contains("dylink.0"), "not a side module: no dylink.0 section")
+        }
+    }
+
     /** #82: the same through meson-python and the Meson cross file (emcc, `system = 'emscripten'`, `-sSIDE_MODULE=1`). */
     @Test
     fun `a meson-python sdist builds for wasm32-emscripten through the Meson cross file`() {
