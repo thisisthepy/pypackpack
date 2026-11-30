@@ -380,6 +380,7 @@ open class Cargo(
         MesonCross.forTarget(pkg, "wasm32-emscripten", Platforms.detectHostTarget())
             ?: throw IllegalStateException("wasm32-emscripten has no cross build.")
     },
+    private val warn: (String) -> Unit = { System.err.println("warning: $it") },
 ) {
     private val environment by lazy { environment ?: CargoEnvironment.detect() }
 

@@ -445,11 +445,103 @@ class CargoTest {
         { command, _, env ->
             calls += command
             envs += env
-            val profile = if ("--release" in command) "release" else "debug"
+            val named = command.indexOf("--profile").takeIf { it >= 0 }?.let { command[it + 1] }
+            val profile = when {
+                named == "dev" -> "debug"
+                named != null -> named
+                "--release" in command -> "release"
+                else -> "debug"
+            }
             File(command[command.indexOf("--target-dir") + 1], "${command[command.indexOf("--target") + 1]}/$profile/lib$name.dylib")
                 .apply { parentFile.mkdirs(); writeText("dylib") }
             Result.success("built")
         }
+
+    // [tool.maturin] in the crate's pyproject.toml (team lead 2026-11-30: read what changes the build, on every path)
+
+    private fun maturinTable(text: String) =
+        write("src/main/core/_fast/pyproject.toml", "[build-system]\nrequires = [\"maturin>=1.15,<2\"]\nbuild-backend = \"maturin\"\n\n[tool.maturin]\n$text")
+
+    private val buildSettings =
+        "features = [\"myfeat\"]\nno-default-features = true\nprofile = \"dist\"\nrustc-args = [\"-C\", \"opt-level=s\"]\n" +
+            "config = [\"profile.dist.lto=true\"]\nunstable-flags = [\"build-std\"]\nstrip = true\nlocked = true\nmodule-name = \"core._fast\"\n"
+
+    /**
+     * pypackpack passes `--features pyo3/abi3t-py315`, and maturin then drops the table's `features` (checked
+     * 2026-11-30, maturin 1.15.0), so pypackpack reads the table itself and passes every setting that changes the
+     * extension on the command line: maturin and the iOS `cargo rustc` get the same features, profile, config,
+     * unstable flags, lock mode, rustc arguments and strip.
+     */
+    @Test
+    fun `tool maturin settings that change the extension reach maturin and the ios cargo build alike`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        maturinTable(buildSettings)
+        sitePackages.mkdirs()
+        venv()
+        val calls = mutableListOf<List<String>>()
+        Cargo(run = fakeMaturin("_fast/_fast.abi3t.so", calls = calls), environment = available()).build(pkg, null, "debug", destdir).getOrThrow()
+        val maturin = calls.single()
+        assertTrue(maturin.containsAll(listOf("--features", "$PYO3_ABI3T_FEATURE,myfeat")), "$maturin")
+        listOf(listOf("--profile", "dist"), listOf("--config", "profile.dist.lto=true"), listOf("-Z", "build-std"))
+            .forEach { assertTrue(maturin.windowed(2).contains(it), "$it in $maturin") }
+        listOf("--no-default-features", "--locked", "--strip").forEach { assertTrue(it in maturin, "$it in $maturin") }
+        assertFalse("--release" in maturin, "the profile replaces --release: $maturin")
+        assertEquals(listOf("--", "-C", "opt-level=s"), maturin.takeLast(3))
+
+        iosPython("ios_arm64", "ios-arm64", "lib-arm64")
+        val iosCalls = mutableListOf<List<String>>()
+        val placed = Cargo(run = fakeCargo("_fast", iosCalls), environment = available()).build(pkg, "arm64-apple-ios", "debug", destdir).getOrThrow()
+        val ios = iosCalls.single()
+        val beforeRustc = ios.subList(0, ios.indexOf("--"))
+        val rustc = ios.subList(ios.indexOf("--") + 1, ios.size)
+        assertTrue(beforeRustc.containsAll(listOf("--features", "$PYO3_ABI3T_FEATURE,myfeat")), "$ios")
+        listOf(listOf("--profile", "dist"), listOf("--config", "profile.dist.lto=true"), listOf("-Z", "build-std"))
+            .forEach { assertTrue(beforeRustc.windowed(2).contains(it), "$it in $ios") }
+        listOf("--no-default-features", "--locked").forEach { assertTrue(it in beforeRustc, "$it in $ios") }
+        assertFalse("--release" in ios, "$ios")
+        assertTrue(rustc.windowed(2).contains(listOf("-C", "opt-level=s")) && rustc.windowed(2).contains(listOf("-C", "strip=symbols")), "$rustc")
+        assertEquals(listOf(File(sitePackages, "core/_fast.abi3t.so")), placed, "the dylib comes from target/<triple>/dist")
+    }
+
+    /** Keys that only shape maturin's wheel or sdist (pypackpack places the one extension file) are named in a warning. */
+    @Test
+    fun `tool maturin keys that do not change the extension are named in a warning`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        maturinTable("python-source = \"python\"\ninclude = [\"x\"]\nfeatures = [\"myfeat\"]\n")
+        sitePackages.mkdirs()
+        venv()
+        val warnings = mutableListOf<String>()
+        Cargo(run = fakeMaturin("_fast/_fast.abi3t.so"), environment = available(), warn = { warnings += it }).build(pkg, null, "debug", destdir).getOrThrow()
+        val warning = warnings.single()
+        assertTrue("python-source" in warning && "include" in warning && "core._fast" in warning, warning)
+        assertFalse("features" in warning, warning)
+    }
+
+    /** Keys pypackpack cannot honour the same way on every target are refused by name, before anything runs. */
+    @Test
+    fun `tool maturin keys that cannot be honoured on every target are refused by name`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        venv()
+        val calls = mutableListOf<List<String>>()
+        fun refusal(table: String): String {
+            maturinTable(table)
+            return Cargo(run = fakeMaturin("_fast/_fast.abi3t.so", calls = calls), environment = available())
+                .build(pkg, null, "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        }
+        refusal("bindings = \"cffi\"\n").let { assertTrue("bindings" in it && "cffi" in it && "pyo3" in it, it) }
+        refusal("manifest-path = \"other/Cargo.toml\"\n").let { assertTrue("manifest-path" in it, it) }
+        refusal("module-name = \"core.other\"\n").let { assertTrue("module-name" in it && "core._fast" in it, it) }
+        refusal("cargo-extra-args = \"-v\"\n").let { assertTrue("cargo-extra-args" in it, it) }
+        refusal("features = \"myfeat\"\n").let { assertTrue("features" in it && "array" in it, it) }
+        assertTrue(calls.isEmpty(), "$calls")
+    }
 
     @Test
     fun `ios builds with cargo against the device slice, linking Python framework, with its own PyO3 config`() {
