@@ -540,6 +540,8 @@ class CargoTest {
         refusal("module-name = \"core.other\"\n").let { assertTrue("module-name" in it && "core._fast" in it, it) }
         refusal("cargo-extra-args = \"-v\"\n").let { assertTrue("cargo-extra-args" in it, it) }
         refusal("features = \"myfeat\"\n").let { assertTrue("features" in it && "array" in it, it) }
+        refusal("strip = true\n\n[tool.maturin.target.aarch64-apple-ios]\nmacos-deployment-target = \"13\"\n")
+            .let { assertTrue("[tool.maturin.target]" in it, it) }
         assertTrue(calls.isEmpty(), "$calls")
     }
 

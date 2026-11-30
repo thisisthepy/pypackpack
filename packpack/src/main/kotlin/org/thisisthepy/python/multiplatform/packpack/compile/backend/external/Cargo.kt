@@ -93,16 +93,146 @@ data class RustCrate(
     val abi: PyO3Abi = PyO3Abi.DEFAULT,
     val features: List<String> = emptyList(),
     val noDefaultFeatures: Boolean = false,
+    val maturin: MaturinSettings = MaturinSettings(),
 ) {
     /**
      * The combined `--features` list passed to maturin or cargo: the ABI's PyO3 feature (when any)
-     * followed by [features], deduplicated in order.
+     * followed by [features] and `[tool.maturin] features`, deduplicated in order.
      */
     val cargoFeatures: List<String>
         get() = buildList {
             abi.pyo3Feature?.let(::add)
-            features.forEach { if (it.isNotBlank() && it !in this) add(it) }
+            (features + maturin.features).forEach { if (it.isNotBlank() && it !in this) add(it) }
         }
+
+    /**
+     * The Cargo options both paths pass (maturin, and `cargo rustc` on iOS), so a crate builds the same on every
+     * target: the features, the profile (`[tool.maturin] profile`, else `--release` for a release build), and the
+     * table's `config`, `unstable-flags` and lock mode.
+     */
+    fun cargoOptions(release: Boolean): List<String> =
+        buildList {
+            if (noDefaultFeatures || maturin.noDefaultFeatures) add("--no-default-features")
+            if (maturin.allFeatures) add("--all-features")
+            val features = cargoFeatures
+            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
+            when {
+                maturin.profile != null -> addAll(listOf("--profile", maturin.profile))
+                release -> add("--release")
+            }
+            maturin.config.forEach { addAll(listOf("--config", it)) }
+            maturin.unstableFlags.forEach { addAll(listOf("-Z", it)) }
+            if (maturin.locked) add("--locked")
+            if (maturin.frozen) add("--frozen")
+            if (maturin.offline) add("--offline")
+        }
+
+    /** Cargo's output directory name for this build: the profile's (`dev` and `test` are `debug`, `bench` is `release`). */
+    fun profileDir(release: Boolean): String =
+        when (val profile = maturin.profile) {
+            null -> if (release) "release" else "debug"
+            "dev", "test" -> "debug"
+            "bench" -> "release"
+            else -> profile
+        }
+}
+
+/**
+ * The `[tool.maturin]` table of a crate's own `pyproject.toml` (beside its `Cargo.toml`), as pypackpack applies it
+ * (team lead 2026-11-30: read what changes the build, so every target gives the same result). maturin itself drops
+ * the table's `features` once pypackpack passes `--features` (checked with maturin 1.15.0), and the iOS build runs
+ * `cargo rustc`, which reads no `pyproject.toml`, so pypackpack reads the table and passes each setting on the
+ * command line of both. [ignored] are the keys that only shape maturin's wheel or sdist; pypackpack places the one
+ * extension file, so they change nothing it produces and are named in a warning.
+ */
+data class MaturinSettings(
+    val features: List<String> = emptyList(),
+    val allFeatures: Boolean = false,
+    val noDefaultFeatures: Boolean = false,
+    val profile: String? = null,
+    val rustcArgs: List<String> = emptyList(),
+    val config: List<String> = emptyList(),
+    val unstableFlags: List<String> = emptyList(),
+    val strip: Boolean = false,
+    val locked: Boolean = false,
+    val frozen: Boolean = false,
+    val offline: Boolean = false,
+    val ignored: List<String> = emptyList(),
+) {
+    companion object {
+        /** Keys that only shape maturin's own wheel or sdist, or a directory pypackpack sets itself. */
+        val IGNORED_KEYS: Set<String> = setOf(
+            "python-source", "python-packages", "include", "exclude", "data", "sdist-generator", "sdist-include",
+            "compatibility", "skip-auditwheel", "auditwheel", "editable-profile", "use-base-python", "target-dir",
+        )
+
+        /**
+         * Reads [crateDir]'s `[tool.maturin]` for the crate of [module]. Refuses, by name, a key pypackpack cannot apply
+         * the same way on every target: `bindings` other than `pyo3`, `manifest-path` (pypackpack builds the crate it
+         * found), a `module-name` other than [module] (pypackpack places the extension at its package path), a
+         * sub-table (`[tool.maturin.target.<triple>]`: per-target settings), and any key it does not know; and a value of
+         * the wrong type.
+         */
+        fun read(
+            crateDir: File,
+            module: String,
+        ): MaturinSettings {
+            val file = File(crateDir, "pyproject.toml").takeIf { it.isFile } ?: return MaturinSettings()
+            val text = file.readText()
+            // A sub-table ([tool.maturin.target.<triple>], ...) holds per-target settings pypackpack would apply on
+            // one target only; TomlEditor lists a table's own keys, so its headers are found here.
+            Regex("""(?m)^\s*\[\[?\s*tool\.maturin\.([^\]\s.]+)""").find(text)?.let {
+                throw IllegalArgumentException(
+                    "[tool.maturin.${it.groupValues[1]}] in $file is not applied by pypackpack, which builds this crate the same " +
+                        "way on every target; remove it.",
+                )
+            }
+            val editor = TomlEditor(text)
+            val keys = editor.getTableKeys("tool.maturin")
+            if (keys.isEmpty()) return MaturinSettings()
+            fun where(key: String) = "[tool.maturin] $key in $file"
+            fun value(key: String) = editor.getValue("tool.maturin", key)
+            fun strings(key: String): List<String> =
+                value(key)?.let { (it as? TomlValue.Array)?.items ?: throw IllegalArgumentException("${where(key)} must be an array of strings.") }
+                    ?: emptyList()
+            fun flag(key: String): Boolean =
+                value(key)?.let { (it as? TomlValue.Boolean)?.value ?: throw IllegalArgumentException("${where(key)} must be a boolean.") } ?: false
+            fun string(key: String): String? =
+                value(key)?.let { (it as? TomlValue.String)?.value ?: throw IllegalArgumentException("${where(key)} must be a string.") }
+
+            val read = setOf(
+                "features", "all-features", "no-default-features", "profile", "rustc-args", "config", "unstable-flags",
+                "strip", "locked", "frozen", "offline", "module-name", "bindings",
+            )
+            keys.forEach { key ->
+                require(key != "manifest-path") { "${where(key)}: pypackpack builds the crate it found ($crateDir); remove it." }
+                require(key in read || key in IGNORED_KEYS) {
+                    "${where(key)} is not applied by pypackpack, which builds this crate the same way on every target; remove it. " +
+                        "Read: ${read.sorted().joinToString()}; ignored with a warning: ${IGNORED_KEYS.sorted().joinToString()}."
+                }
+            }
+            string("bindings")?.let { require(it == "pyo3") { "${where("bindings")} is '$it'; pypackpack builds PyO3 (bindings = \"pyo3\") crates only." } }
+            string("module-name")?.let {
+                require(it == module) {
+                    "${where("module-name")} is '$it', but pypackpack places this crate's extension at $module; set it to \"$module\" or remove it."
+                }
+            }
+            return MaturinSettings(
+                features = strings("features"),
+                allFeatures = flag("all-features"),
+                noDefaultFeatures = flag("no-default-features"),
+                profile = string("profile"),
+                rustcArgs = strings("rustc-args"),
+                config = strings("config"),
+                unstableFlags = strings("unstable-flags"),
+                strip = flag("strip"),
+                locked = flag("locked"),
+                frozen = flag("frozen"),
+                offline = flag("offline"),
+                ignored = keys.filter { it in IGNORED_KEYS },
+            )
+        }
+    }
 }
 
 /**
@@ -146,7 +276,7 @@ object RustCrates {
             "Rust module ${both.joinToString()} is declared both by a Cargo.toml inside its package and in " +
                 "[tool.ppp.rust]; keep one."
         }
-        return (convention + table).sortedBy { it.module }
+        return (convention + table).sortedBy { it.module }.map { it.copy(maturin = MaturinSettings.read(it.dir, it.module)) }
     }
 
     private fun resolveNoDefaultFeatures(
@@ -420,6 +550,12 @@ open class Cargo(
             check(environment.cargo) { "cargo is not on PATH. Install Rust with rustup (https://rustup.rs), then build again." }
             check(environment.uv) { "uv is not on PATH; the Cargo backend runs maturin with `uv tool run`." }
 
+            crates.filter { it.maturin.ignored.isNotEmpty() }.forEach {
+                warn(
+                    "Rust module ${it.module}: [tool.maturin] ${it.maturin.ignored.joinToString()} in ${File(it.dir, "pyproject.toml")} " +
+                        "only shape maturin's own wheel; pypackpack places the extension itself and ignores them.",
+                )
+            }
             val singleAbi = crates.map { it.abi }.distinct().size <= 1
             val interpreter =
                 if (windowsDir != null) {
@@ -540,17 +676,17 @@ open class Cargo(
         val command = buildList {
             addAll(listOf("cargo", "rustc", "--manifest-path", File(crate.dir, "Cargo.toml").path, "--lib"))
             addAll(listOf("--target", ios.rustTriple, "--target-dir", targetDir.path))
-            if (crate.noDefaultFeatures) add("--no-default-features")
-            val features = crate.cargoFeatures
-            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
-            if (release) add("--release")
-            addAll(listOf("--", "-C", "link-arg=-F${slice.path}", "-C", "link-arg=-framework", "-C", "link-arg=Python"))
+            addAll(crate.cargoOptions(release))
+            add("--")
+            addAll(crate.maturin.rustcArgs)
+            if (crate.maturin.strip) addAll(listOf("-C", "strip=symbols"))
+            addAll(listOf("-C", "link-arg=-F${slice.path}", "-C", "link-arg=-framework", "-C", "link-arg=Python"))
             addAll(listOf("-C", "link-arg=-Wl,-install_name,@rpath/$fileName"))
         }
         run(command, crate.dir, env - SLICE_KEY).getOrElse {
             throw IllegalStateException("Building Rust module ${crate.module} (${crate.dir}) failed: ${it.message}", it)
         }
-        val profileDir = File(targetDir, "${ios.rustTriple}/${if (release) "release" else "debug"}")
+        val profileDir = File(targetDir, "${ios.rustTriple}/${crate.profileDir(release)}")
         val dylib = File(profileDir, "lib$last.dylib")
         if (!dylib.isFile) {
             val built = profileDir.listFiles { file -> file.name.startsWith("lib") && file.name.endsWith(".dylib") }.orEmpty()
@@ -687,10 +823,12 @@ open class Cargo(
             interpreter?.let { addAll(listOf("--interpreter", it.path)) }
             addAll(listOf("--out", out.path))
             addAll(listOf("--target-dir", targetDir.path))
-            if (crate.noDefaultFeatures) add("--no-default-features")
-            val features = crate.cargoFeatures
-            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
-            if (release) add("--release")
+            addAll(crate.cargoOptions(release))
+            if (crate.maturin.strip) add("--strip")
+            if (crate.maturin.rustcArgs.isNotEmpty()) {
+                add("--")
+                addAll(crate.maturin.rustcArgs)
+            }
         }
 
     private fun placeExtension(
