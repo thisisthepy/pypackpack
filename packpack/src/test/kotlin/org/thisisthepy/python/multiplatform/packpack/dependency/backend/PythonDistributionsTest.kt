@@ -18,11 +18,10 @@ class PythonDistributionsTest {
     private val ios315tSha = "b8c0a4b32d31738f6ead7ace28acee0cb2a590bd0ca7015e9c32af613445e6b5"
 
     /**
-     * #82 (a), team lead 2026-11-30: python-multiplatform's `cpython-3.15.0t-wasm` release carries, next to its flat
-     * runtime archive, one asset in pypackpack's layout (`python/{include,lib,runtime}`, what
-     * `.github/scripts/wasm/pack_pmp_runtime.py` writes). Pending the owner's OK to publish: the asset name is a
-     * proposal, and the digest is the deterministic pack of python-multiplatform 3438df43's build (checked 2026-11-30:
-     * its runtime files equal the prepared release archive's). Replace both with the published values.
+     * #82 (a), team lead 2026-11-30: python-multiplatform's `cpython-3.15.0t-wasm` release carries one asset in
+     * pypackpack's layout (`python/{include,lib,runtime}`, what `.github/scripts/wasm/pack_pmp_runtime.py` writes).
+     * Published 2026-12-01 with the owner's approval (via the team lead); the digest is the release's `SHA256SUMS`,
+     * re-checked with `shasum -a 256` on the downloaded asset.
      */
     private val wasm315t =
         "https://github.com/thisisthepy/python-multiplatform/releases/download/cpython-3.15.0t-wasm/python-3.15.0t-wasm32-emscripten-dev.tar.gz"
@@ -91,7 +90,6 @@ class PythonDistributionsTest {
     /** #82 (a): the pinned wasm archive is laid out as `python/...`, so the install strips that one directory. */
     @Test
     fun wasm315tIsThePinnedReleaseAssetWithoutAManifest() {
-        System.clearProperty(PythonDistributions.WASM_RUNTIME_MANIFEST_PROPERTY)
         val distribution = PythonDistributions.resolve("3.15t", "wasm32-emscripten").getOrThrow()
         assertEquals(wasm315t, distribution.url)
         assertEquals(1, distribution.stripComponents)

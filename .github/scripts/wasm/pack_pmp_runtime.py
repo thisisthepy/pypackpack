@@ -3,16 +3,18 @@
 
     python3 .github/scripts/wasm/pack_pmp_runtime.py <python-multiplatform checkout> <out dir>
 
-Interim (c), team lead 2026-11-27. python-multiplatform builds CPython 3.15t with pthreads on Emscripten 5.0.3
-(its scripts/wasm/build-cpython.sh) but publishes no release asset yet. Its `cpython-3.15.0t-wasm` release, design
-(a), waits for the owner's OK. This script reads that build's output from a checkout and writes:
+python-multiplatform builds CPython 3.15t with pthreads on Emscripten 5.0.3 (its scripts/wasm/build-cpython.sh).
+This script reads that build's output from a checkout and packs the asset pypackpack pins (PythonDistributions):
+its `cpython-3.15.0t-wasm` release's `python-3.15.0t-wasm32-emscripten-dev.tar.gz` (design (a), team lead 2026-11-30;
+published 2026-12-01 under that name). It writes:
 
 - <out dir>/python-3.15.0t-wasm32-emscripten.tar.gz, deterministic (sorted, mtime 0, uid 0), laid out as
       python/include/python3.15t/       CPython's Include/ tree and the build's pyconfig.h
       python/lib/libpython3.15t.a
       python/lib/python3.15t/_sysconfigdata_t_emscripten_wasm32-emscripten.py
       python/runtime/python.wasm, python.mjs, python3.15t.zip   (the staged runtime the library loads)
-- <out dir>/wasm-runtime.json: {"archive", "sha256", "source"}. PPP_WASM_RUNTIME_MANIFEST names this file.
+- <out dir>/wasm-runtime.json: {"archive", "sha256", "source"}, the digest and source commits for the release's
+  SHA256SUMS and notes. A new pack changes the digest, so publishing one means updating PythonDistributions too.
 
 It fails, naming the missing piece, if the checkout has no such build. Run build-cpython.sh there first.
 """

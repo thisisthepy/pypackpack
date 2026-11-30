@@ -532,7 +532,7 @@ and digest, the supported list, refusals, aliases) and `DefaultBackendTest.kt`
 | 3.15.0t | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | python-build-standalone `20261013`, `cpython-3.15.0+20261013-<triple>-freethreaded-install_only.tar.gz` | `shasum -a 256` of the download, equal to the release's `SHA256SUMS` |
 | 3.15.0t | `aarch64-linux-android`, `x86_64-linux-android` | `thisisthepy/python-multiplatform` release `cpython-3.15.0t-mobile`, `python-3.15.0t-<target>.tar.gz` | `thisisthepy/python-multiplatform` `cpython-3.15.0t-mobile` `SHA256SUMS` |
 | 3.15.0t | `arm64-apple-ios`, `arm64-apple-ios-simulator`, `x86_64-apple-ios-simulator` | `thisisthepy/python-multiplatform` release `cpython-3.15.0t-mobile`, `python-3.15.0t-iOS-XCframework.tar.gz` (one XCframework for all three) | `thisisthepy/python-multiplatform` `cpython-3.15.0t-mobile` `SHA256SUMS` |
-| 3.15.0t | `wasm32-emscripten` | **Interim (#82 (c), team lead 2026-11-27):** `python-3.15.0t-wasm32-emscripten.tar.gz` packed from a python-multiplatform checkout's build output (its `scripts/wasm/build-cpython.sh`, Emscripten 5.0.3) by `.github/scripts/wasm/pack_pmp_runtime.py`, installed from its `file:` URL into `wasm32_emscripten/` (`include/python3.15t`, `lib/libpython3.15t.a`, `lib/python3.15t/_sysconfigdata*`, `runtime/`). Its release asset `cpython-3.15.0t-wasm` (design (a)) waits for the owner's OK; switching replaces `PythonDistributions.wasm315`'s body | the manifest the script writes (`{archive, sha256, source}`), named by `PPP_WASM_RUNTIME_MANIFEST` (or `-Dppp.wasmRuntimeManifest`); without one the install fails naming the script. `DefaultBackendTest.installPython_wasmComesFromTheManifestsLocalArchive`, `PythonDistributionsTest.wasm315tNeedsTheInterimRuntimeManifest` |
+| 3.15.0t | `wasm32-emscripten` | `thisisthepy/python-multiplatform` release `cpython-3.15.0t-wasm`, `python-3.15.0t-wasm32-emscripten-dev.tar.gz` (design (a), team lead 2026-11-30; published 2026-12-01 with the owner's approval via the team lead): python-multiplatform's pthreads build on Emscripten 5.0.3 (CPython d220409a13b7, python-multiplatform e5c4a05), packed by `.github/scripts/wasm/pack_pmp_runtime.py` and installed into `wasm32_emscripten/` (`include/python3.15t`, `lib/libpython3.15t.a`, `lib/python3.15t/_sysconfigdata*`, `runtime/`) | `thisisthepy/python-multiplatform` `cpython-3.15.0t-wasm` `SHA256SUMS`, re-checked with `shasum -a 256` on the downloaded asset. `PythonDistributionsTest.wasm315tIsThePinnedReleaseAssetWithoutAManifest`, `DefaultBackendTest.installPython_wasmInstallsThePinnedLayoutForTheCrossBuild` |
 
 - A pair not in the table fails with `Python <version> is not available for <target>. Supported: <version/target, ...>`.
 - Every row carries a pin: `PythonDistribution.sha256` is not nullable, so an unpinned archive cannot be
@@ -989,8 +989,8 @@ macOS.
   binaries do), `system = 'emscripten'`, `cpu_family = 'wasm32'`, and the wasm `TargetPython`'s link argument
   `-sSIDE_MODULE=1`; another Emscripten is refused naming both versions. `MesonCrossTest.aWasmCrossBuildUsesEmccWithTheRuntimesAbiAndLinksASideModule`,
   `CrossBuildTest.eachCrossTargetReportsItsWheelPlatformAndTheHostIsRefused`; real builds in `CrossSdistRealBuildTest`
-  (setuptools and meson-python, with `PPP_WASM_REAL_BUILD=1`, `EMSDK` and `PPP_WASM_RUNTIME_MANIFEST` besides
-  `PPP_CROSS_SDIST_REAL_BUILD`; off in CI until the runtime is published). Run locally (2026-11-27, Emscripten 5.0.3,
+  (setuptools and meson-python, with `PPP_WASM_REAL_BUILD=1` and `EMSDK` besides
+  `PPP_CROSS_SDIST_REAL_BUILD`; off in CI, team lead 2026-11-27). Run locally (2026-11-27, Emscripten 5.0.3,
   runtime from python-multiplatform e5c4a058): both built `*-cp315-cp315t-pyemscripten_2026_0_wasm32.whl` whose
   extension is a side module, and both extensions imported in that runtime (its build tree's python.sh). Unlike `sync`, nothing is first built with the
   host compiler, which for numpy or a Rust package costs minutes. The cross environment lives under
@@ -1390,8 +1390,8 @@ the crate from Kotlin directly (cinterop, JNI) is out of scope.
     runtime is built with; otherwise the target is refused naming both versions. The headers come from the installed
     runtime (`wasm32_emscripten/include/python3.15t`). `ExtensionCompilerTest.compile_wasmBuildsAnEmscriptenSideModuleWithTheRuntimesAbiFlags`,
     `checkSupport_wasmNeedsEmccAndTheRuntimesEmscriptenVersion`; the real build `EmscriptenRealBuildTest`
-    (`PPP_WASM_REAL_BUILD=1` with `EMSDK` and `PPP_WASM_RUNTIME_MANIFEST`; off in CI until python-multiplatform publishes
-    the runtime, team lead 2026-11-27): a `PyInit_` module is a wasm side module (`dylink.0`) and bundles as
+    (`PPP_WASM_REAL_BUILD=1` with `EMSDK`; off in CI, team lead 2026-11-27; the runtime is the pinned
+    `cpython-3.15.0t-wasm` asset): a `PyInit_` module is a wasm side module (`dylink.0`) and bundles as
     `cp315-cp315t-pyemscripten_2026_0_wasm32`; its `setjmp`/`longjmp` imports the runtime's `__c_longjmp` tag, and a C++
     module (`.cpp`, the same adapter) that throws and catches a `std::runtime_error` imports `__cpp_exception`, the two
     tags the runtime exports (`aCppExtensionUsesTheRuntimesCppExceptionTag`). Run locally (2026-11-27, Emscripten 5.0.3,

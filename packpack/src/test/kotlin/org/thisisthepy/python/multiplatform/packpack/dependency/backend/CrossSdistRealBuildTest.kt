@@ -119,13 +119,12 @@ class CrossSdistRealBuildTest {
     /**
      * #82: a setuptools sdist builds for wasm32-emscripten in the cross environment with Emscripten 5.0.3, tagged as
      * the 3.15t wasm runtime's sysconfig is (`pyemscripten_2026_0_wasm32`), its extension a wasm side module. Needs
-     * emsdk and the runtime (interim: `PPP_WASM_RUNTIME_MANIFEST`), so besides `PPP_CROSS_SDIST_REAL_BUILD` it runs only
-     * with `PPP_WASM_REAL_BUILD=1`, which CI does not set until the runtime is published (team lead 2026-11-27).
+     * emsdk and the runtime (the pinned `cpython-3.15.0t-wasm` release asset), so besides `PPP_CROSS_SDIST_REAL_BUILD`
+     * it runs only with `PPP_WASM_REAL_BUILD=1`, which CI does not set (team lead 2026-11-27).
      */
     @Test
     fun `a setuptools sdist builds for wasm32-emscripten with emcc as a pyemscripten side module`() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for wasm")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for wasm")
         setUp("wasm32-emscripten", "wasm32_emscripten", Platforms.getPlatformFamily(Platforms.detectHostTarget()))
         buildAndCheck(
             "wsdemo", setuptoolsProject("wsdemo"), target = "wasm32-emscripten",
@@ -145,8 +144,7 @@ class CrossSdistRealBuildTest {
      */
     @Test
     fun `safetensors builds from its sdist for wasm32-emscripten on stable Rust`() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for wasm")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for wasm")
         setUp("wasm32-emscripten", "wasm32_emscripten", Platforms.getPlatformFamily(Platforms.detectHostTarget()))
 
         val wheel = CrossSdistBuilder().buildFromPyPI(pkg, "wasm32-emscripten", "safetensors==0.8.0", emptyList()).getOrThrow()
@@ -163,8 +161,7 @@ class CrossSdistRealBuildTest {
     /** #82: the same through meson-python and the Meson cross file (emcc, `system = 'emscripten'`, `-sSIDE_MODULE=1`). */
     @Test
     fun `a meson-python sdist builds for wasm32-emscripten through the Meson cross file`() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for wasm")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for wasm")
         setUp("wasm32-emscripten", "wasm32_emscripten", Platforms.getPlatformFamily(Platforms.detectHostTarget()))
         buildAndCheck(
             "wmdemo",
