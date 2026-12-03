@@ -21,9 +21,9 @@ import kotlin.test.assertTrue
  * imports the runtime's `__c_longjmp` tag (its `setjmp`/`longjmp` under `-sSUPPORT_LONGJMP=wasm`), and the single wheel
  * bundler packs it as `cp315-cp315t-pyemscripten_2026_0_wasm32`. With `PPP_WASM_WHEEL_OUT` the wheel is kept there.
  *
- * It needs emsdk and python-multiplatform's wasm runtime, so it runs only with `PPP_WASM_REAL_BUILD=1`, `EMSDK`, and
- * `PPP_WASM_RUNTIME_MANIFEST` (interim (c): `.github/scripts/wasm/pack_pmp_runtime.py`). The team lead (2026-11-27)
- * keeps it off in CI until python-multiplatform publishes the runtime (design (a)): CI does not build the runtime.
+ * It needs emsdk and python-multiplatform's wasm runtime (the pinned `cpython-3.15.0t-wasm` release asset), so it
+ * runs only with `PPP_WASM_REAL_BUILD=1` and `EMSDK`. CI does not set them (team lead 2026-11-27); turning them on
+ * now that the runtime is published is the team lead's call.
  * Loading the module into the runtime is python-multiplatform's `WasmCompiledWheelTest`.
  */
 class EmscriptenRealBuildTest {
@@ -32,8 +32,7 @@ class EmscriptenRealBuildTest {
 
     @Test
     fun aCExtensionBuildsIntoAPyemscriptenSideModuleWheel() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for real")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for real")
 
         val runtime = File(tempDir, "wasm32_emscripten")
         runBlocking { UVBackend().installPython("3.15t", "wasm32-emscripten", runtime) }.getOrThrow()
@@ -113,8 +112,7 @@ class EmscriptenRealBuildTest {
      */
     @Test
     fun aCppExtensionUsesTheRuntimesCppExceptionTag() {
-        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK and PPP_WASM_RUNTIME_MANIFEST) to build for real")
-        assumeTrue(!System.getenv(PythonDistributions.WASM_RUNTIME_MANIFEST_ENV).isNullOrBlank(), "needs ${PythonDistributions.WASM_RUNTIME_MANIFEST_ENV}")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with EMSDK) to build for real")
 
         val runtime = File(tempDir, "wasm32_emscripten")
         runBlocking { UVBackend().installPython("3.15t", "wasm32-emscripten", runtime) }.getOrThrow()

@@ -17,6 +17,16 @@ class PythonDistributionsTest {
     private val ios315t = "$pmpMobile315t/python-3.15.0t-iOS-XCframework.tar.gz"
     private val ios315tSha = "b8c0a4b32d31738f6ead7ace28acee0cb2a590bd0ca7015e9c32af613445e6b5"
 
+    /**
+     * #82 (a), team lead 2026-11-30: python-multiplatform's `cpython-3.15.0t-wasm` release carries one asset in
+     * pypackpack's layout (`python/{include,lib,runtime}`, what `.github/scripts/wasm/pack_pmp_runtime.py` writes).
+     * Published 2026-12-01 with the owner's approval (via the team lead); the digest is the release's `SHA256SUMS`,
+     * re-checked with `shasum -a 256` on the downloaded asset.
+     */
+    private val wasm315t =
+        "https://github.com/thisisthepy/python-multiplatform/releases/download/cpython-3.15.0t-wasm/python-3.15.0t-wasm32-emscripten-dev.tar.gz"
+    private val wasm315tSha = "d390a0e771f0c3cb62bf65c6acffe40384de57840f58d3bb562c5c1e77efecc6"
+
     /** version/target -> (url, sha256). */
     private val pinned: Map<String, Pair<String, String>> =
         linkedMapOf(
@@ -47,6 +57,7 @@ class PythonDistributionsTest {
             "3.15.0t/arm64-apple-ios" to (ios315t to ios315tSha),
             "3.15.0t/arm64-apple-ios-simulator" to (ios315t to ios315tSha),
             "3.15.0t/x86_64-apple-ios-simulator" to (ios315t to ios315tSha),
+            "3.15.0t/wasm32-emscripten" to (wasm315t to wasm315tSha),
         )
 
     @Test
@@ -76,15 +87,14 @@ class PythonDistributionsTest {
         }
     }
 
-    /**
-     * #82 (c): wasm 3.15t is not a static pin yet. Without a runtime manifest it is refused, naming the packing
-     * script and the variable (the install from a manifest is `DefaultBackendTest.installPython_wasmComesFromTheManifestsLocalArchive`).
-     */
+    /** #82 (a): the pinned wasm archive is laid out as `python/...`, so the install strips that one directory. */
     @Test
-    fun wasm315tNeedsTheInterimRuntimeManifest() {
-        System.clearProperty(PythonDistributions.WASM_RUNTIME_MANIFEST_PROPERTY)
-        val message = PythonDistributions.resolve("3.15t", "wasm32-emscripten").exceptionOrNull()?.message.orEmpty()
-        assertTrue("pack_pmp_runtime.py" in message && PythonDistributions.WASM_RUNTIME_MANIFEST_ENV in message, message)
+    fun wasm315tIsThePinnedReleaseAssetWithoutAManifest() {
+        val distribution = PythonDistributions.resolve("3.15t", "wasm32-emscripten").getOrThrow()
+        assertEquals(wasm315t, distribution.url)
+        assertEquals(1, distribution.stripComponents)
+        assertEquals("python/", distribution.prefixFilter)
+        assertTrue("cpython-3.15.0t-wasm" in distribution.provenance, distribution.provenance)
     }
 
     @Test
