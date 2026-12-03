@@ -947,6 +947,10 @@ macOS.
   wasm32-unknown-emscripten"` plus the Cargo backend's own `RustWasm.environment` (see *Rust extension modules*,
   wasm32-emscripten), around the cross build's emcc wrappers. `CrossBuildTest.maturinForWasmGetsTheSameStableRustEnvironmentAsTheCargoBackend`;
   real build `CrossSdistRealBuildTest` (`safetensors builds from its sdist for wasm32-emscripten on stable Rust`, run locally 2026-11-30).
+  Not supported: tokenizers (0.22 and 0.23) for wasm32-emscripten. Its Python bindings depend on `tokio`
+  (`rt-multi-thread`, `signal`) unconditionally, and `mio` refuses the target (`compile_error!("This wasm target is
+  unsupported by mio")`); no feature turns it off, and 0.21, which has no tokio, is on pyo3 0.25, too old for 3.15t.
+  Building it would need a source patch (team lead 2026-12-03: left out of #82). Run locally 2026-12-01.
 - **iOS compiler shims** (#182): meson-python adds its own iOS cross file naming CPython's iOS compiler shims
   (`<target>-clang`, `-clang++`, `-cpp`, `-ar`, `-strip`, which CPython's Apple build puts on `PATH`), so the cross
   environment writes them into its `bin` (first on `PATH`), running the cross build's `xcrun` commands. Without them
