@@ -857,6 +857,11 @@ builds a setuptools sdist for `aarch64-unknown-linux-gnu` (`zig cc`, tag `manyli
 runner and for `arm64-apple-ios-simulator` (Xcode, tag `ios_13_0_arm64_iphonesimulator`) in `real-builds-host` on
 macOS.
 
+- **Timeout** (#198, team lead 2026-12-01): each whole-package build process (the sdist build through maturin,
+  pip or uv) may run `PPP_BUILD_TIMEOUT_MINUTES` minutes, default 30; a value that is not a positive whole number
+  is refused naming the variable, and a build killed at the limit says how to raise it. One compiler or linker
+  call (Clang, NDK, Emscripten) keeps 5 minutes. hf-xet's iOS sdist hit the old shared 5 minutes in torchnative's
+  CI. `BuildTimeoutTest`.
 - **When:** `sync` installs a target's dependencies (above). When uv fails with `NoWheelForTargetException`
   and only an sdist exists (`SdistAvailability.ONLY_SDIST`), `sync` builds that sdist for the target in the
   cross environment, then repeats the install with `--find-links <the built wheels>`. It repeats until the

@@ -8,7 +8,7 @@ import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.LI
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.MesonCross
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.RustWasm
 import org.thisisthepy.python.multiplatform.packpack.compile.extension.CompileProcessResult
-import org.thisisthepy.python.multiplatform.packpack.compile.extension.runCompileProcess
+import org.thisisthepy.python.multiplatform.packpack.compile.extension.runBuildProcess
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowingLinks
 import org.thisisthepy.python.multiplatform.packpack.utils.extractArchive
@@ -175,7 +175,7 @@ fun sdistFromPyPIJson(
  * URLs, install the host CPython and pick the target toolchain.
  */
 open class CrossSdistBuilder(
-    private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> CompileProcessResult = ::runCompileProcess,
+    private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> CompileProcessResult = ::runBuildProcess,
     private val fetch: (url: String) -> ByteArray = ::httpGet,
     private val installHostPython: (version: String, target: String, dir: File) -> Result<Unit> = { version, target, dir ->
         runBlocking { UVBackend().installPython(version, target, dir) }.map { }

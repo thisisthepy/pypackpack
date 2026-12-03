@@ -7,6 +7,7 @@ import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.Em
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import org.thisisthepy.python.multiplatform.packpack.utils.sha256Hex
 import java.io.File
+import java.time.Duration
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -287,11 +288,62 @@ data class CompileProcessResult(
     val output: String,
 )
 
-/** Default process runner used by [Clang] and [NDK]. */
+/** How long one compiler or linker call may run (#198: whole-package builds get [buildTimeout] instead). */
+val COMPILE_CALL_TIMEOUT: Duration = Duration.ofMinutes(5)
+
+/** The environment variable that sets [buildTimeout] in whole minutes (#198). */
+const val BUILD_TIMEOUT_ENV: String = "PPP_BUILD_TIMEOUT_MINUTES"
+
+/**
+ * How long a whole-package build (an sdist through maturin, pip or uv) may run: [BUILD_TIMEOUT_ENV] minutes, else 30
+ * (#198, team lead 2026-12-01). A value that is not a positive whole number is refused naming the variable.
+ */
+fun buildTimeout(env: Map<String, String> = System.getenv()): Duration {
+    val raw = env[BUILD_TIMEOUT_ENV]?.trim()?.takeIf { it.isNotEmpty() } ?: return Duration.ofMinutes(30)
+    val minutes = raw.toLongOrNull()?.takeIf { it > 0 }
+        ?: throw IllegalArgumentException("$BUILD_TIMEOUT_ENV must be a positive whole number of minutes, not \"$raw\".")
+    return Duration.ofMinutes(minutes)
+}
+
+/** Default process runner used by [Clang] and [NDK]: one call, [COMPILE_CALL_TIMEOUT]. */
 fun runCompileProcess(
     command: List<String>,
     workingDir: File,
     env: Map<String, String>,
+): CompileProcessResult = runCompileProcess(command, workingDir, env, COMPILE_CALL_TIMEOUT)
+
+/** [runCompileProcess] with an explicit [timeout]. */
+fun runCompileProcess(
+    command: List<String>,
+    workingDir: File,
+    env: Map<String, String>,
+    timeout: Duration,
+): CompileProcessResult = runProcessWithin(command, workingDir, env, timeout, hint = "")
+
+/** The runner for a whole-package build (the cross sdist builder and installer): [buildTimeout]. */
+fun runBuildProcess(
+    command: List<String>,
+    workingDir: File,
+    env: Map<String, String>,
+): CompileProcessResult = runBuildProcess(command, workingDir, env, buildTimeout())
+
+/** [runBuildProcess] with an explicit [timeout]; a timeout names [BUILD_TIMEOUT_ENV]. */
+fun runBuildProcess(
+    command: List<String>,
+    workingDir: File,
+    env: Map<String, String>,
+    timeout: Duration,
+): CompileProcessResult = runProcessWithin(command, workingDir, env, timeout, hint = " (set $BUILD_TIMEOUT_ENV to allow longer)")
+
+private fun describe(timeout: Duration): String =
+    if (timeout.seconds % 60 == 0L) "${timeout.toMinutes()} minutes" else "${timeout.seconds} seconds"
+
+private fun runProcessWithin(
+    command: List<String>,
+    workingDir: File,
+    env: Map<String, String>,
+    timeout: Duration,
+    hint: String,
 ): CompileProcessResult {
     val log = File.createTempFile("ppp-ext-cc", ".log")
     return try {
@@ -302,10 +354,10 @@ fun runCompileProcess(
                 .redirectOutput(log)
                 .apply { environment().putAll(env) }
                 .start()
-        val finished = process.waitFor(5, TimeUnit.MINUTES)
+        val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
         if (!finished) {
             process.destroyForcibly()
-            CompileProcessResult(null, "Timed out after 5 minutes:\n${log.readText()}")
+            CompileProcessResult(null, "Timed out after ${describe(timeout)}$hint:\n${log.readText()}")
         } else {
             CompileProcessResult(process.exitValue(), log.readText())
         }
