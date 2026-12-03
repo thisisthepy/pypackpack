@@ -4,7 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.findTargetPythonDir
 import org.thisisthepy.python.multiplatform.packpack.compile.backend.external.targetPythonDirName
 import org.thisisthepy.python.multiplatform.packpack.compile.extension.CompileProcessResult
-import org.thisisthepy.python.multiplatform.packpack.compile.extension.runCompileProcess
+import org.thisisthepy.python.multiplatform.packpack.compile.extension.runBuildProcess
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import java.io.File
 
@@ -27,7 +27,7 @@ import java.io.File
  */
 class CrossTargetInstaller(
     private val crossBuilder: CrossSdistBuilder = CrossSdistBuilder(),
-    private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> CompileProcessResult = ::runCompileProcess,
+    private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> CompileProcessResult = ::runBuildProcess,
 ) {
     /** `installPython(version, target, installDir)`; [UVBackend]'s by default (#170). */
     private var installPython: (version: String, target: String, installDir: File) -> Result<String> = { version, target, dir ->
