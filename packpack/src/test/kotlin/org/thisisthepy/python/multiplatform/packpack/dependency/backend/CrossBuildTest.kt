@@ -367,6 +367,11 @@ class CrossBuildTest {
             assertEquals(abi, env["ANDROID_ABI"])
             assertEquals("android-24", env["ANDROID_PLATFORM"])
             assertEquals(ndkRoot.absolutePath, env["ANDROID_NDK_ROOT"])
+            // cc-rs adds an unversioned `--target=<triple>` for a compiler named `cc`, which NDK 27+ headers refuse
+            // ("Unversioned target triples are not supported!", Gemstone run 47306354522); the target flags put the
+            // API level back, after cc-rs's own, so clang takes it.
+            assertEquals("--target=${target}24", env["CFLAGS_$key"])
+            assertEquals("--target=${target}24", env["CXXFLAGS_$key"])
         }
     }
 
