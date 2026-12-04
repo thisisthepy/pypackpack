@@ -320,6 +320,62 @@ class CrossBuildTest {
     }
 
     /**
+     * #201: a maturin sdist's C/C++ build scripts (cc-rs, cmake-rs: tokenizers' `onig_sys`, hf-xet's `aws-lc-sys`)
+     * get the NDK toolchain for the target, resolved through the same NDK lookup the Meson cross build uses:
+     * `CC_` / `CXX_` / `AR_<triple>` and Cargo's linker, and the NDK's own CMake toolchain file with its
+     * `ANDROID_ABI` and `ANDROID_PLATFORM`. A fake NDK directory; nothing is compiled.
+     */
+    @Test
+    fun maturinOnAndroidGetsTheNdkCAndCmakeToolchainForCargoBuildScripts() {
+        val ndkRoot = File(tempDir, "fake-ndk").apply { File(this, "build/cmake").mkdirs(); File(this, "build/cmake/android.toolchain.cmake").writeText("") }
+        val ndk = org.thisisthepy.python.multiplatform.packpack.compile.backend.external.NDK(locateNdk = { ndkRoot })
+        val src = File(tempDir, "src/r-1.0").apply { mkdirs() }
+        for ((target, abi) in listOf("aarch64-linux-android" to "arm64-v8a", "x86_64-linux-android" to "x86_64")) {
+            val dirName = if (abi == "x86_64") "android_x86_64" else "android_arm64"
+            val prefix = File(tempDir, "$dirName/prefix")
+            File(prefix, "include/python3.15t").apply { mkdirs(); File(this, "Python.h").writeText("") }
+            File(prefix, "lib/python3.15t").apply { mkdirs() }
+            File(prefix, "lib/python3.15t/_sysconfigdata_t_android_$target.py").writeText(
+                "build_time_vars = {'EXT_SUFFIX': '.cpython-315t-$target.so', 'LDLIBRARY': 'libpython3.15t.so'}\n",
+            )
+            val pkg = File(tempDir, "pkg-$target").apply { mkdirs() }
+            val cross = MesonCross.forTarget(pkg, target, "aarch64-apple-darwin", ndk)!!
+            val calls = mutableListOf<Call>()
+            CrossSdistBuilder(
+                run = recordingRunner(calls, "maturin"),
+                fetch = { error("no network") },
+                installHostPython = { _, _, dir -> File(dir, "bin").mkdirs(); File(dir, "bin/python3").writeText(""); Result.success(Unit) },
+                crossFor = { _, _ -> cross },
+                hostTarget = { "aarch64-apple-darwin" },
+            ).buildSource(pkg, target, src).getOrThrow()
+            val env = calls.single { it.command.getOrNull(2) == "build" }.env
+            val key = target.replace('-', '_')
+            val wrappers = File(pkg, "build/packpack/cross/$target/env/ppp-cross/bin")
+            val ndkBin = cross.c.single().substringBeforeLast('/')
+            assertTrue(ndkBin.startsWith(ndkRoot.path), "the compilers are the resolved NDK's: $ndkBin")
+            assertEquals("#!/bin/sh\nexec $ndkBin/${target}24-clang \"\$@\"\n", File(wrappers, "cc").readText())
+            assertEquals("#!/bin/sh\nexec $ndkBin/${target}24-clang++ \"\$@\"\n", File(wrappers, "c++").readText())
+            assertEquals("#!/bin/sh\nexec $ndkBin/llvm-ar \"\$@\"\n", File(wrappers, "ar").readText())
+            assertEquals(File(wrappers, "cc").absolutePath, env["CC_$key"])
+            assertEquals(File(wrappers, "c++").absolutePath, env["CXX_$key"])
+            assertEquals(File(wrappers, "ar").absolutePath, env["AR_$key"])
+            assertEquals(File(wrappers, "cc").absolutePath, env["CARGO_TARGET_${key.uppercase()}_LINKER"])
+            val toolchain = File(ndkRoot, "build/cmake/android.toolchain.cmake").absolutePath
+            assertEquals(toolchain, env["CMAKE_TOOLCHAIN_FILE_$key"], "cmake-rs reads the target-scoped toolchain file")
+            assertEquals(toolchain, env["TARGET_CMAKE_TOOLCHAIN_FILE"], "the target only, not host build scripts")
+            assertEquals(null, env["CMAKE_TOOLCHAIN_FILE"])
+            assertEquals(abi, env["ANDROID_ABI"])
+            assertEquals("android-24", env["ANDROID_PLATFORM"])
+            assertEquals(ndkRoot.absolutePath, env["ANDROID_NDK_ROOT"])
+            // cc-rs adds an unversioned `--target=<triple>` for a compiler named `cc`, which NDK 27+ headers refuse
+            // ("Unversioned target triples are not supported!", Gemstone run 47306354522); the target flags put the
+            // API level back, after cc-rs's own, so clang takes it.
+            assertEquals("--target=${target}24", env["CFLAGS_$key"])
+            assertEquals("--target=${target}24", env["CXXFLAGS_$key"])
+        }
+    }
+
+    /**
      * maturin (#168): the Rust target through `MATURIN_PEP517_ARGS`, PyO3's cross variables naming the target CPython,
      * and Cargo's linker, `CC`, `AR` and link arguments for the target, as the Cargo backend's Android path sets them.
      * maturin is cross-built for Android and, since #182, iOS.
