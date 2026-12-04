@@ -897,7 +897,11 @@ macOS.
   backend's `get_requires_for_build_wheel`. Then `build_wheel` runs in cross mode (`PPP_CROSS_CONFIG` set)
   with `CC`, `CXX`, `AR`, `LDSHARED` (`$CC -shared`) and `LDFLAGS` (the target's link arguments) set to the
   target toolchain the Meson cross build uses (`MesonCross.forTarget`: the NDK's clang for API 24, `zig cc`
-  for Linux cross targets, `xcrun --sdk ... clang` for iOS). uv's own frontend is not used because uv would
+  for Linux cross targets, `xcrun --sdk ... clang` for iOS). The hook exports the target's platform
+  (`_PYTHON_HOST_PLATFORM`) to every child process, so each Linux cross `zig` command runs as
+  `env -u _PYTHON_HOST_PLATFORM -u _PYTHON_SYSCONFIGDATA_NAME -u PPP_CROSS_CONFIG uv tool run --from ziglang ...`:
+  otherwise uv's interpreter discovery for the ziglang tool fails with "Unknown operating system:
+  manylinux_2_17_aarch64" (#202; test: `MesonCrossTest.linuxCrossZigCommandsDropTheCrossOnlyVariables`). uv's own frontend is not used because uv would
   query the interpreter and see the faked platform. Backends that read `sysconfig` and these variables
   (setuptools, and so most C sdists) build. meson-python gets the Meson cross build's cross file
   (`ppp-cross/meson-cross.ini`, with `python` set to the environment's interpreter, which reports the target

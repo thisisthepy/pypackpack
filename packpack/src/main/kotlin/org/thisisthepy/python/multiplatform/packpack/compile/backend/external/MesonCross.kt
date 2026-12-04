@@ -101,7 +101,12 @@ data class MesonCross(
                 else -> {
                     val zigTarget = Clang.ZIG_LINUX_TARGETS[LINUX_CROSS_TARGETS[canonicalTarget]?.rustTriple ?: canonicalTarget]
                         ?: throw IllegalStateException("No cross compiler for $canonicalTarget.")
-                    val zig = listOf("uv", "tool", "run", "--from", "ziglang", "python", "-m", "ziglang")
+                    // #202: the cross build environment's hook exports the target's platform to every child process
+                    // (_PYTHON_HOST_PLATFORM=manylinux_2_17_aarch64), and uv's interpreter discovery for the ziglang
+                    // tool then fails ("Unknown operating system"). zig runs on the build host: drop the cross-only variables.
+                    val zig =
+                        listOf("env", "-u", "_PYTHON_HOST_PLATFORM", "-u", "_PYTHON_SYSCONFIGDATA_NAME", "-u", "PPP_CROSS_CONFIG") +
+                            listOf("uv", "tool", "run", "--from", "ziglang", "python", "-m", "ziglang")
                     MesonCross(
                         python,
                         zig + listOf("cc", "-target", zigTarget),
