@@ -101,6 +101,24 @@ class MesonCrossTest {
         assertNull(m.libDir)
     }
 
+    // #202: the cross build environment's hook exports the target's platform (_PYTHON_HOST_PLATFORM=manylinux_2_17_aarch64)
+    // and every compiler call inherits it; uv's interpreter discovery for `uv tool run --from ziglang python` then fails
+    // ("Unknown operating system"). Every zig command runs with the cross-only variables removed.
+    @Test
+    fun linuxCrossZigCommandsDropTheCrossOnlyVariables() {
+        val pkg = pkg()
+        val linux = File(root, "project/linux_arm64")
+        headers(File(linux, "include/python3.15t"))
+        sysconfig(File(linux, "lib"), "EXT_SUFFIX" to ".cpython-315t-aarch64-linux-gnu.so")
+        val cross = MesonCross.forTarget(pkg, "aarch64-unknown-linux-gnu", hostTarget = "x86_64-unknown-linux-gnu")!!
+        for (command in listOf(cross.c, cross.cpp, cross.ar)) {
+            assertEquals("env", command.first(), command.toString())
+            val unset = command.windowed(2).filter { it[0] == "-u" }.map { it[1] }.toSet()
+            assertEquals(setOf("_PYTHON_HOST_PLATFORM", "_PYTHON_SYSCONFIGDATA_NAME", "PPP_CROSS_CONFIG"), unset, command.toString())
+            assertTrue(command.indexOf("uv") > command.lastIndexOf("-u"), command.toString())
+        }
+    }
+
     @Test
     fun crossFilesNameTheSlotsCompilersAndTheHostIsNotCrossBuilt() {
         val pkg = pkg()
@@ -114,7 +132,7 @@ class MesonCrossTest {
         assertNull(MesonCross.forTarget(pkg, "aarch64-unknown-linux-gnu", hostTarget = "aarch64-unknown-linux-gnu"))
 
         val linuxCross = MesonCross.forTarget(pkg, "aarch64-unknown-linux-gnu", hostTarget = "x86_64-unknown-linux-gnu")!!.crossFileText()
-        assertTrue("c = ['uv', 'tool', 'run', '--from', 'ziglang', 'python', '-m', 'ziglang', 'cc', '-target', 'aarch64-linux-gnu.2.17']" in linuxCross, linuxCross)
+        assertTrue("c = ['env', '-u', '_PYTHON_HOST_PLATFORM', '-u', '_PYTHON_SYSCONFIGDATA_NAME', '-u', 'PPP_CROSS_CONFIG', 'uv', 'tool', 'run', '--from', 'ziglang', 'python', '-m', 'ziglang', 'cc', '-target', 'aarch64-linux-gnu.2.17']" in linuxCross, linuxCross)
         assertTrue("system = 'linux'" in linuxCross && "cpu_family = 'aarch64'" in linuxCross, linuxCross)
 
         val ios = MesonCross.forTarget(pkg, "arm64-apple-ios-simulator", hostTarget = "aarch64-apple-darwin")!!.crossFileText()
