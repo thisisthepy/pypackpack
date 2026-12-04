@@ -507,6 +507,11 @@ open class CrossSdistBuilder(
                 put("ANDROID_ABI", ANDROID_ABIS.getValue(canonicalTarget))
                 put("ANDROID_PLATFORM", "android-$ANDROID_API_LEVEL")
                 put("ANDROID_NDK_ROOT", ndk.absolutePath)
+                // cc-rs passes an unversioned `--target=<triple>` for a compiler named `cc`, and NDK 27+ headers refuse
+                // it ("Unversioned target triples are not supported!"); cc-rs appends these flags after its own, so the
+                // versioned target the wrappers use wins.
+                put("CFLAGS_$key", "--target=$rustTriple$ANDROID_API_LEVEL")
+                put("CXXFLAGS_$key", "--target=$rustTriple$ANDROID_API_LEVEL")
             }
         }
     }
