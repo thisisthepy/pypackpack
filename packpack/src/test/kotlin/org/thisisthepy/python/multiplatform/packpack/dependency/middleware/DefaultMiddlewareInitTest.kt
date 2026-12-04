@@ -35,6 +35,30 @@ class DefaultMiddlewareInitTest {
         }
     }
 
+    /**
+     * `init --package` leaves a module where uv_build looks for it (#205). uv_build reads
+     * `[tool.uv.build-backend] module-root` (default `src`) and `module-name` (default: the project name
+     * with `-` as `_`); ppp's import package lives in `src/main/<import name>/` (#188).
+     */
+    @Test
+    fun initPackagePutsTheModuleWhereUvBuildLooks() {
+        val tempRoot = Files.createTempDirectory("ppp-init-package-").toFile()
+        try {
+            DefaultMiddleware().withBackend(FakeBackend())
+                .initProject(path = tempRoot.absolutePath, targets = null, extraArgs = mapOf("name" to "ppp-psutil", "package" to ""))
+                .getOrThrow()
+
+            val toml = File(tempRoot, "pyproject.toml").readText()
+            val moduleRoot = Regex("""(?m)^module-root\s*=\s*"([^"]*)"""").find(toml)?.groupValues?.get(1) ?: "src"
+            val moduleName = Regex("""(?m)^module-name\s*=\s*"([^"]*)"""").find(toml)?.groupValues?.get(1) ?: "ppp_psutil"
+            val module = File(tempRoot, "$moduleRoot/$moduleName/__init__.py")
+            assertTrue(module.isFile, "uv_build expects ${module.relativeTo(tempRoot)}\n$toml")
+            assertTrue(File(tempRoot, "src/main/ppp_psutil/__init__.py").isFile, "the import package is in src/main (#188)")
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     /** `init --target` records the canonical targets in `[tool.ppp.dependencies].platforms` (#159). */
     @Test
     fun initProjectRecordsItsTargetsAsPlatforms() {
@@ -292,7 +316,15 @@ class DefaultMiddlewareInitTest {
             initArgs = extraArgs
             val projectDir = path?.let { File(it) } ?: workingDir ?: return Result.failure(IllegalArgumentException("path required"))
             projectDir.mkdirs()
-            File(projectDir, "pyproject.toml").writeText("[project]\nname = \"${projectDir.name}\"\n")
+            val name = extraArgs?.get("name")?.takeIf { it.isNotBlank() } ?: projectDir.name
+            // `uv init --bare --package` writes uv_build as the build backend and creates no module.
+            val buildSystem =
+                if (extraArgs?.containsKey("package") == true) {
+                    "\n[build-system]\nrequires = [\"uv_build>=0.9,<0.10\"]\nbuild-backend = \"uv_build\"\n"
+                } else {
+                    ""
+                }
+            File(projectDir, "pyproject.toml").writeText("[project]\nname = \"$name\"\n$buildSystem")
             return Result.success("ok")
         }
 
