@@ -8,6 +8,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import org.thisisthepy.python.multiplatform.packpack.utils.findProjectRoot
 import org.thisisthepy.python.multiplatform.packpack.utils.readWorkspaceMembers
 import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlEditor
+import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlValue
 import java.io.File
 import java.time.Year
 import org.thisisthepy.python.multiplatform.packpack.dependency.backend.BackendInterface
@@ -71,10 +72,23 @@ class DefaultMiddleware : MiddlewareInterface {
             addPlatforms(editor, targetPlatforms)
         }
 
+        val projectName = uvArgs["name"].takeUnless { it.isNullOrBlank() } ?: projectDir.name
+        if (uvArgs.containsKey("package")) {
+            // `uv init --bare --package` names uv_build as the backend but creates no module, and uv_build
+            // looks in src/<name>/ by default. ppp's import package lives in src/main/<import name>/ (#188),
+            // so point uv_build there and create it (#205).
+            val importName = packageImportName(projectName)
+            if (!editor.hasTable(UV_BUILD_BACKEND_TABLE)) editor.createTable(UV_BUILD_BACKEND_TABLE)
+            editor.setValue(UV_BUILD_BACKEND_TABLE, "module-root", TomlValue.String("src/main"))
+            editor.setValue(UV_BUILD_BACKEND_TABLE, "module-name", TomlValue.String(importName))
+            File(projectDir, "src/main/$importName").mkdirs()
+            writeFileIfMissing(File(projectDir, "src/main/$importName/__init__.py"), "")
+        }
+
         File(pyprojectTomlPath).writeText(editor.toTomlString())
         writeInitScaffold(
             projectDir = projectDir,
-            projectName = uvArgs["name"].takeUnless { it.isNullOrBlank() } ?: projectDir.name,
+            projectName = projectName,
             pythonVersion = uvArgs["python"].takeUnless { it.isNullOrBlank() },
         )
 
@@ -656,3 +670,12 @@ internal fun otherPackagingToolFiles(dir: File): List<String> = OTHER_PACKAGING_
 internal fun otherPackagingToolsWarning(files: List<String>): String =
     "Warning: ${files.joinToString(", ")} in this directory belong to another packaging tool; pypackpack " +
         "uses pyproject.toml and uv and does not read them."
+
+private const val UV_BUILD_BACKEND_TABLE = "tool.uv.build-backend"
+
+/** The import name `init --package` gives a project name, as `package add` does (CrossEnv, #188). */
+internal fun packageImportName(projectName: String): String =
+    projectName
+        .replace(Regex("[^A-Za-z0-9_]"), "_")
+        .replace(Regex("^[0-9]+"), "")
+        .ifBlank { "package_module" }
