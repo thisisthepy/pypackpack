@@ -473,6 +473,11 @@ pypackpack init [<path>] [--python <python version>] [--name <project name>] [--
 - `path`, `--python`, `--name`, `--package` are passed as `uv init` options, but `uv` only generates `pyproject.toml`, and ppp generates the other necessary files.
 - `--target` (the library API's `targets`) records the canonical targets in `[tool.ppp.dependencies].platforms` of the new `pyproject.toml`. An unknown target is refused before `uv init` runs, so nothing is created.
 - After `uv init --bare`, ppp additionally generates `.gitignore`, `README.md`, and `LICENSE`. `.python-version` is only generated when `--python` is passed.
+- With `--package`, uv names `uv_build` as the build backend but (being `--bare`) creates no module, and
+  `uv_build` looks for `src/<name>/__init__.py` by default. ppp creates the import package at
+  `src/main/<import name>/__init__.py` (the source root of #188) and writes `[tool.uv.build-backend]`
+  `module-root = "src/main"` and `module-name = "<import name>"`, so the first `ppp add` that makes uv build
+  the project finds it (#205). Tested by `DefaultMiddlewareInitTest.initPackagePutsTheModuleWhereUvBuildLooks`.
 - A directory that already has a `pyproject.toml` is refused before `uv init` runs, and the file is left as
   it is. The message says whether it is already a pypackpack project (`[tool.ppp]`), another tool's
   (`[tool.poetry]`, `pdm`, `hatch`, `flit`, `setuptools`), or a plain Python project.
