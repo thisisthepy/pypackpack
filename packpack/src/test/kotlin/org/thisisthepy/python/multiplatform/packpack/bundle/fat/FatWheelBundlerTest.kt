@@ -3,6 +3,9 @@ package org.thisisthepy.python.multiplatform.packpack.bundle.fat
 import org.junit.jupiter.api.io.TempDir
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.installVenvPython
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntries
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntryBytes
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import java.io.File
 import java.util.zip.ZipFile
@@ -155,6 +158,21 @@ class FatWheelBundlerTest {
         assertTrue(zipEntryNames(result.artifactFile!!).contains("core/__init__.py"))
     }
 
+    /** #82: a wasm fat wheel carries its extension and is tagged as the single wheel is, `cp315-cp315t-pyemscripten_2026_0_wasm32`. */
+    @Test
+    fun bundle_wasmFatWheelCarriesTheExtensionWithThePyemscriptenTag() {
+        val pkg = packageDir("wcore", "wcore")
+        val target = "wasm32-emscripten"
+        writeDestdir(pkg, "wcore/__init__.py", target = target, type = "release", level = "native")
+        writeDestdir(pkg, "wcore/wmod.cpython-315t-wasm32-emscripten.so", "\u0000asm".toByteArray(), target = target, type = "release", level = "native")
+
+        val wheel = bundler().bundle(BundleRequest(packageDir = pkg, target = target, buildType = "release", buildLevel = "native")).getOrThrow().artifactFile!!
+
+        assertEquals("wcore-0.1.0-cp315-cp315t-pyemscripten_2026_0_wasm32.whl", wheel.name)
+        assertTrue("wcore/wmod.cpython-315t-wasm32-emscripten.so" in zipEntryNames(wheel), "${zipEntryNames(wheel)}")
+        assertTrue("Tag: cp315-cp315t-pyemscripten_2026_0_wasm32" in zipEntryText(wheel, "wcore-0.1.0.dist-info/WHEEL"))
+    }
+
     @Test
     fun bundle_vendorsWorkspaceLocalDependencyFiles() {
         workspacePyproject(listOf("core", "libs/helper"))
@@ -269,6 +287,7 @@ class FatWheelBundlerTest {
     fun bundle_acceptsAllBuildLevelsAndRejectsUnknownLevel() {
         listOf("instant", "bytecode", "mixed", "native").forEach { level ->
             val pkg = packageDir("core-$level", "core")
+            installVenvPython(pkg)
             writeDestdir(pkg, "core/__init__.py", level = level)
 
             val result =
@@ -463,4 +482,28 @@ class FatWheelBundlerTest {
                 .contains("Tag: cp315-abi3.abi3t-macosx_11_0_arm64"),
         )
     }
+
+    @Test
+    fun bundle_bytecodeLevelReleaseCompilesOwnAndMemberCodeAndKeepsThirdPartySource() {
+        workspacePyproject(listOf("core", "util"))
+        installVenvPython(tempDir)
+        val target = org.thisisthepy.python.multiplatform.packpack.utils.Platforms.normalizeTarget("macos")!!
+        val core = packageDir("core", "core", dependencies = listOf("util", "six"))
+        val util = packageDir("util", "util")
+        writeDestdir(core, "core/api.py", "X = 1\n".toByteArray(), type = "release", level = "bytecode")
+        writeDestdir(util, "util/__init__.py", "Y = 2\n".toByteArray(), type = "release", level = "bytecode")
+        writeCrossenvDistInfo(core, target, "six-1.17.0", mapOf("six.py" to "Z = 3\n"))
+
+        val wheel =
+            bundler()
+                .bundle(BundleRequest(packageDir = core, target = "macos", buildType = "release", buildLevel = "bytecode"))
+                .getOrThrow()
+                .artifactFile!!
+        val names = wheelEntries(wheel)
+        assertTrue("core/api.pyc" in names && "core/api.py" !in names, names.toString())
+        assertTrue("util/__init__.pyc" in names && "util/__init__.py" !in names, names.toString())
+        // Third-party code ships as source, as in the resource bundle.
+        assertTrue("six.py" in names && "six.pyc" !in names, names.toString())
+    }
+
 }

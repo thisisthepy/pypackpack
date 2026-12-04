@@ -5,6 +5,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowin
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleResult
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.WheelBytecode
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.PythonTags
 import org.thisisthepy.python.multiplatform.packpack.bundle.RenderedWheelMetadata
@@ -120,10 +121,22 @@ class FatWheelBundler : BundlerInterface {
             val ownPayload = collectPayload(locateSitePackages(packageDir, packageName, canonicalTarget, request.buildType, request.buildLevel))
             val dependencyPayload = collectDependencyPayload(packageDir, editor, packageName, canonicalTarget, request.buildType, request.buildLevel)
 
-            val payload = mergePayloads(ownPayload, dependencyPayload)
-            require(payload.isNotEmpty()) {
+            val merged = mergePayloads(ownPayload, dependencyPayload)
+            require(merged.isNotEmpty()) {
                 "No installed files found for package '$packageName'. Run `pypackpack build $packageName` first."
             }
+            // At bytecode the package's and its workspace members' code is compiled; third-party code from
+            // the crossenv ships as source, as in the resource bundle (#192).
+            val staging = WheelBytecode.stagingDir(packageDir, BundleType.FAT, request.buildType)
+            val crossenvRoot = File(packageDir, "build/crossenv").canonicalPath + File.separator
+            val payload =
+                if (request.buildLevel == WheelBytecode.LEVEL) {
+                    WheelBytecode.compile(packageDir, merged, keepSource = request.buildType != "release", stagingDir = staging) {
+                        it.canonicalPath.startsWith(crossenvRoot)
+                    }
+                } else {
+                    merged
+                }
 
             val escapedName = packageName.wheelEscaped()
             val platformTag = platformTag(canonicalTarget, descriptor.family, request.minSdk)
@@ -146,6 +159,7 @@ class FatWheelBundler : BundlerInterface {
                 tags = tags,
                 rootIsPurelib = rootIsPurelib,
             )
+            staging.deleteRecursively()
 
             BundleResult(
                 bundleType = BundleType.FAT,
@@ -495,7 +509,7 @@ class FatWheelBundler : BundlerInterface {
         if (suffix != "emscripten") {
             throw IllegalArgumentException("Unsupported wasm target (expected 'wasm32-emscripten'): $canonicalTarget")
         }
-        return "emscripten_${Platforms.EMSCRIPTEN_VERSION_TAG}_${rawArch(canonicalTarget)}"
+        return Platforms.wasmPlatformTag(rawArch(canonicalTarget))
     }
 
     private fun linuxPlatformTag(canonicalTarget: String): String {

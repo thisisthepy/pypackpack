@@ -93,16 +93,146 @@ data class RustCrate(
     val abi: PyO3Abi = PyO3Abi.DEFAULT,
     val features: List<String> = emptyList(),
     val noDefaultFeatures: Boolean = false,
+    val maturin: MaturinSettings = MaturinSettings(),
 ) {
     /**
      * The combined `--features` list passed to maturin or cargo: the ABI's PyO3 feature (when any)
-     * followed by [features], deduplicated in order.
+     * followed by [features] and `[tool.maturin] features`, deduplicated in order.
      */
     val cargoFeatures: List<String>
         get() = buildList {
             abi.pyo3Feature?.let(::add)
-            features.forEach { if (it.isNotBlank() && it !in this) add(it) }
+            (features + maturin.features).forEach { if (it.isNotBlank() && it !in this) add(it) }
         }
+
+    /**
+     * The Cargo options both paths pass (maturin, and `cargo rustc` on iOS), so a crate builds the same on every
+     * target: the features, the profile (`[tool.maturin] profile`, else `--release` for a release build), and the
+     * table's `config`, `unstable-flags` and lock mode.
+     */
+    fun cargoOptions(release: Boolean): List<String> =
+        buildList {
+            if (noDefaultFeatures || maturin.noDefaultFeatures) add("--no-default-features")
+            if (maturin.allFeatures) add("--all-features")
+            val features = cargoFeatures
+            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
+            when {
+                maturin.profile != null -> addAll(listOf("--profile", maturin.profile))
+                release -> add("--release")
+            }
+            maturin.config.forEach { addAll(listOf("--config", it)) }
+            maturin.unstableFlags.forEach { addAll(listOf("-Z", it)) }
+            if (maturin.locked) add("--locked")
+            if (maturin.frozen) add("--frozen")
+            if (maturin.offline) add("--offline")
+        }
+
+    /** Cargo's output directory name for this build: the profile's (`dev` and `test` are `debug`, `bench` is `release`). */
+    fun profileDir(release: Boolean): String =
+        when (val profile = maturin.profile) {
+            null -> if (release) "release" else "debug"
+            "dev", "test" -> "debug"
+            "bench" -> "release"
+            else -> profile
+        }
+}
+
+/**
+ * The `[tool.maturin]` table of a crate's own `pyproject.toml` (beside its `Cargo.toml`), as pypackpack applies it
+ * (team lead 2026-11-30: read what changes the build, so every target gives the same result). maturin itself drops
+ * the table's `features` once pypackpack passes `--features` (checked with maturin 1.15.0), and the iOS build runs
+ * `cargo rustc`, which reads no `pyproject.toml`, so pypackpack reads the table and passes each setting on the
+ * command line of both. [ignored] are the keys that only shape maturin's wheel or sdist; pypackpack places the one
+ * extension file, so they change nothing it produces and are named in a warning.
+ */
+data class MaturinSettings(
+    val features: List<String> = emptyList(),
+    val allFeatures: Boolean = false,
+    val noDefaultFeatures: Boolean = false,
+    val profile: String? = null,
+    val rustcArgs: List<String> = emptyList(),
+    val config: List<String> = emptyList(),
+    val unstableFlags: List<String> = emptyList(),
+    val strip: Boolean = false,
+    val locked: Boolean = false,
+    val frozen: Boolean = false,
+    val offline: Boolean = false,
+    val ignored: List<String> = emptyList(),
+) {
+    companion object {
+        /** Keys that only shape maturin's own wheel or sdist, or a directory pypackpack sets itself. */
+        val IGNORED_KEYS: Set<String> = setOf(
+            "python-source", "python-packages", "include", "exclude", "data", "sdist-generator", "sdist-include",
+            "compatibility", "skip-auditwheel", "auditwheel", "editable-profile", "use-base-python", "target-dir",
+        )
+
+        /**
+         * Reads [crateDir]'s `[tool.maturin]` for the crate of [module]. Refuses, by name, a key pypackpack cannot apply
+         * the same way on every target: `bindings` other than `pyo3`, `manifest-path` (pypackpack builds the crate it
+         * found), a `module-name` other than [module] (pypackpack places the extension at its package path), a
+         * sub-table (`[tool.maturin.target.<triple>]`: per-target settings), and any key it does not know; and a value of
+         * the wrong type.
+         */
+        fun read(
+            crateDir: File,
+            module: String,
+        ): MaturinSettings {
+            val file = File(crateDir, "pyproject.toml").takeIf { it.isFile } ?: return MaturinSettings()
+            val text = file.readText()
+            // A sub-table ([tool.maturin.target.<triple>], ...) holds per-target settings pypackpack would apply on
+            // one target only; TomlEditor lists a table's own keys, so its headers are found here.
+            Regex("""(?m)^\s*\[\[?\s*tool\.maturin\.([^\]\s.]+)""").find(text)?.let {
+                throw IllegalArgumentException(
+                    "[tool.maturin.${it.groupValues[1]}] in $file is not applied by pypackpack, which builds this crate the same " +
+                        "way on every target; remove it.",
+                )
+            }
+            val editor = TomlEditor(text)
+            val keys = editor.getTableKeys("tool.maturin")
+            if (keys.isEmpty()) return MaturinSettings()
+            fun where(key: String) = "[tool.maturin] $key in $file"
+            fun value(key: String) = editor.getValue("tool.maturin", key)
+            fun strings(key: String): List<String> =
+                value(key)?.let { (it as? TomlValue.Array)?.items ?: throw IllegalArgumentException("${where(key)} must be an array of strings.") }
+                    ?: emptyList()
+            fun flag(key: String): Boolean =
+                value(key)?.let { (it as? TomlValue.Boolean)?.value ?: throw IllegalArgumentException("${where(key)} must be a boolean.") } ?: false
+            fun string(key: String): String? =
+                value(key)?.let { (it as? TomlValue.String)?.value ?: throw IllegalArgumentException("${where(key)} must be a string.") }
+
+            val read = setOf(
+                "features", "all-features", "no-default-features", "profile", "rustc-args", "config", "unstable-flags",
+                "strip", "locked", "frozen", "offline", "module-name", "bindings",
+            )
+            keys.forEach { key ->
+                require(key != "manifest-path") { "${where(key)}: pypackpack builds the crate it found ($crateDir); remove it." }
+                require(key in read || key in IGNORED_KEYS) {
+                    "${where(key)} is not applied by pypackpack, which builds this crate the same way on every target; remove it. " +
+                        "Read: ${read.sorted().joinToString()}; ignored with a warning: ${IGNORED_KEYS.sorted().joinToString()}."
+                }
+            }
+            string("bindings")?.let { require(it == "pyo3") { "${where("bindings")} is '$it'; pypackpack builds PyO3 (bindings = \"pyo3\") crates only." } }
+            string("module-name")?.let {
+                require(it == module) {
+                    "${where("module-name")} is '$it', but pypackpack places this crate's extension at $module; set it to \"$module\" or remove it."
+                }
+            }
+            return MaturinSettings(
+                features = strings("features"),
+                allFeatures = flag("all-features"),
+                noDefaultFeatures = flag("no-default-features"),
+                profile = string("profile"),
+                rustcArgs = strings("rustc-args"),
+                config = strings("config"),
+                unstableFlags = strings("unstable-flags"),
+                strip = flag("strip"),
+                locked = flag("locked"),
+                frozen = flag("frozen"),
+                offline = flag("offline"),
+                ignored = keys.filter { it in IGNORED_KEYS },
+            )
+        }
+    }
 }
 
 /**
@@ -146,7 +276,7 @@ object RustCrates {
             "Rust module ${both.joinToString()} is declared both by a Cargo.toml inside its package and in " +
                 "[tool.ppp.rust]; keep one."
         }
-        return (convention + table).sortedBy { it.module }
+        return (convention + table).sortedBy { it.module }.map { it.copy(maturin = MaturinSettings.read(it.dir, it.module)) }
     }
 
     private fun resolveNoDefaultFeatures(
@@ -258,7 +388,8 @@ object RustCrates {
 
 /**
  * What the Cargo backend finds on this machine: `cargo` and `uv` on `PATH`, the installed rustup targets,
- * the Android NDK ([locateNdk]) and Xcode's iOS SDK (`xcrun --sdk iphoneos`).
+ * the Android NDK ([locateNdk]), Xcode's iOS SDK (`xcrun --sdk iphoneos`), and the Windows machine's own
+ * architecture ([windowsMachineTarget]).
  */
 data class CargoEnvironment(
     val cargo: Boolean,
@@ -266,6 +397,8 @@ data class CargoEnvironment(
     val rustTargets: Set<String> = emptySet(),
     val ndk: File? = null,
     val xcode: Boolean = false,
+    val windowsMachine: String? = null,
+    val rustSrc: Boolean = false,
 ) {
     companion object {
         fun detect(): CargoEnvironment =
@@ -275,7 +408,30 @@ data class CargoEnvironment(
                 rustTargets = output("rustup", "target", "list", "--installed")?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet().orEmpty(),
                 ndk = locateNdk(System.getenv()),
                 xcode = output("xcrun", "--sdk", "iphoneos", "--show-sdk-path") != null,
+                windowsMachine = windowsMachineTarget(),
+                rustSrc = output("rustup", "component", "list", "--installed")?.lines()?.any { it.trim().startsWith("rust-src") } == true,
             )
+
+        /**
+         * The Windows triple of the machine itself, which can differ from the JVM's host (#150): on Windows on
+         * ARM the CLI runs as the `win_amd64` native image under x64 emulation (GraalVM ships no Windows aarch64
+         * build), so `os.arch` says `amd64`. The emulated process still sees the machine in
+         * `PROCESSOR_ARCHITEW6432` or `PROCESSOR_IDENTIFIER` (`ARMv8 (64-bit) ...`). `null` off Windows.
+         */
+        fun windowsMachineTarget(
+            osName: String = System.getProperty("os.name"),
+            env: Map<String, String> = System.getenv(),
+        ): String? {
+            if (!osName.lowercase().startsWith("windows")) return null
+            val arm =
+                listOf("PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE").any { env[it].equals("ARM64", ignoreCase = true) } ||
+                    env["PROCESSOR_IDENTIFIER"].orEmpty().trim().startsWith("ARM", ignoreCase = true)
+            return when {
+                arm -> "aarch64-pc-windows-msvc"
+                env["PROCESSOR_ARCHITECTURE"].equals("AMD64", ignoreCase = true) -> "x86_64-pc-windows-msvc"
+                else -> null
+            }
+        }
 
         /**
          * `ANDROID_NDK_HOME`, else the newest `<sdk>/ndk/<version>` holding `toolchains/llvm/prebuilt` under
@@ -320,7 +476,8 @@ const val IOS_DEPLOYMENT_TARGET = "13.0"
 
 /**
  * Builds a package's Rust crates into CPython extension modules: for the host desktop target (stage 1),
- * Linux cross-targets (`manylinux_2_17` / `manylinux_2_28` via `maturin --zig`, #138), Android and iOS (stage 2, #94).
+ * Linux cross-targets (`manylinux_2_17` / `manylinux_2_28` via `maturin --zig`, #138), Android and iOS (stage 2, #94),
+ * and the Windows machine's own architecture when the JVM runs emulated (Windows on ARM, #150).
  *
  * Each crate is built by maturin ([MATURIN_VERSION], through `uv tool run`, so nothing is installed or
  * linked) with PyO3's abi3t, into
@@ -349,6 +506,11 @@ const val IOS_DEPLOYMENT_TARGET = "13.0"
 open class Cargo(
     private val run: (command: List<String>, workingDir: File, env: Map<String, String>) -> Result<String> = ::runCommand,
     environment: CargoEnvironment? = null,
+    private val wasmCross: (packageDir: File) -> MesonCross = { pkg ->
+        MesonCross.forTarget(pkg, "wasm32-emscripten", Platforms.detectHostTarget())
+            ?: throw IllegalStateException("wasm32-emscripten has no cross build.")
+    },
+    private val warn: (String) -> Unit = { System.err.println("warning: $it") },
 ) {
     private val environment by lazy { environment ?: CargoEnvironment.detect() }
 
@@ -373,15 +535,32 @@ open class Cargo(
             val android = ANDROID_DIRS[canonical]
             val ios = IOS_TARGETS[canonical]
             val linuxCross = LINUX_CROSS_TARGETS[canonical]?.takeIf { canonical != host }
-            require(canonical == host || android != null || ios != null || linuxCross != null) {
-                "Rust crates build for the host ($host), Linux (manylinux), Android and iOS; $canonical is not yet supported by the Cargo backend."
+            val windowsDir = WINDOWS_DIRS[canonical]?.takeIf { canonical != host }
+            val wasm = canonical == "wasm32-emscripten"
+            if (windowsDir != null) {
+                require(canonical == environment.windowsMachine) {
+                    "Rust crates build for $canonical only on a $canonical machine (no Windows cross toolchain, " +
+                        "owner decision 2026-11-19); this machine is ${environment.windowsMachine ?: host}."
+                }
+            }
+            require(canonical == host || android != null || ios != null || linuxCross != null || windowsDir != null || wasm) {
+                "Rust crates build for the host ($host), Linux (manylinux), Windows on its own machine, Android, iOS and wasm32-emscripten; " +
+                    "$canonical is not yet supported by the Cargo backend."
             }
             check(environment.cargo) { "cargo is not on PATH. Install Rust with rustup (https://rustup.rs), then build again." }
             check(environment.uv) { "uv is not on PATH; the Cargo backend runs maturin with `uv tool run`." }
 
+            crates.filter { it.maturin.ignored.isNotEmpty() }.forEach {
+                warn(
+                    "Rust module ${it.module}: [tool.maturin] ${it.maturin.ignored.joinToString()} in ${File(it.dir, "pyproject.toml")} " +
+                        "only shape maturin's own wheel; pypackpack places the extension itself and ignores them.",
+                )
+            }
             val singleAbi = crates.map { it.abi }.distinct().size <= 1
             val interpreter =
-                if (ios == null && android == null && linuxCross == null) {
+                if (windowsDir != null) {
+                    windowsTargetInterpreter(pkg, canonical, windowsDir)
+                } else if (ios == null && android == null && linuxCross == null && !wasm) {
                     findVenvInterpreter(pkg) ?: throw IllegalStateException(
                         "No Python interpreter under a '.venv' above $pkg to build the Rust crates against. " +
                             "Run `pypackpack python install 3.15t` first.",
@@ -400,6 +579,7 @@ open class Cargo(
                     linuxCross != null -> crates.associateWith {
                         linuxCrossEnvironment(pkg, canonical, linuxCross, it.abi)
                     }
+                    wasm -> crates.associateWith { wasmEnvironment(pkg, it.abi) }
                     else -> crates.associateWith { emptyMap() }
                 }
 
@@ -419,7 +599,9 @@ open class Cargo(
                     out,
                     File(pkg, "build/packpack/cargo/target"),
                     buildType == "release",
-                    rustTarget = linuxCross?.rustTriple ?: canonical.takeIf { android != null },
+                    rustTarget = linuxCross?.rustTriple
+                        ?: RustWasm.RUST_TRIPLE.takeIf { wasm }
+                        ?: canonical.takeIf { android != null || windowsDir != null },
                     zig = linuxCross != null,
                     compatibility = linuxCross?.compatibility,
                 )
@@ -494,17 +676,17 @@ open class Cargo(
         val command = buildList {
             addAll(listOf("cargo", "rustc", "--manifest-path", File(crate.dir, "Cargo.toml").path, "--lib"))
             addAll(listOf("--target", ios.rustTriple, "--target-dir", targetDir.path))
-            if (crate.noDefaultFeatures) add("--no-default-features")
-            val features = crate.cargoFeatures
-            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
-            if (release) add("--release")
-            addAll(listOf("--", "-C", "link-arg=-F${slice.path}", "-C", "link-arg=-framework", "-C", "link-arg=Python"))
+            addAll(crate.cargoOptions(release))
+            add("--")
+            addAll(crate.maturin.rustcArgs)
+            if (crate.maturin.strip) addAll(listOf("-C", "strip=symbols"))
+            addAll(listOf("-C", "link-arg=-F${slice.path}", "-C", "link-arg=-framework", "-C", "link-arg=Python"))
             addAll(listOf("-C", "link-arg=-Wl,-install_name,@rpath/$fileName"))
         }
         run(command, crate.dir, env - SLICE_KEY).getOrElse {
             throw IllegalStateException("Building Rust module ${crate.module} (${crate.dir}) failed: ${it.message}", it)
         }
-        val profileDir = File(targetDir, "${ios.rustTriple}/${if (release) "release" else "debug"}")
+        val profileDir = File(targetDir, "${ios.rustTriple}/${crate.profileDir(release)}")
         val dylib = File(profileDir, "lib$last.dylib")
         if (!dylib.isFile) {
             val built = profileDir.listFiles { file -> file.name.startsWith("lib") && file.name.endsWith(".dylib") }.orEmpty()
@@ -516,6 +698,33 @@ open class Cargo(
         val dir = File(sitePackages, crate.module.substringBeforeLast('.', "").replace('.', '/'))
         dir.mkdirs()
         return File(dir, fileName).also { dylib.copyTo(it, overwrite = true) }
+    }
+
+    /**
+     * The environment for `wasm32-emscripten` (#82): [RustWasm]'s, the one the cross build environment gives a maturin
+     * sdist, with Emscripten's compilers from the target's cross build (its version checked there) behind scripts in
+     * `build/packpack/cargo/wasm32-emscripten/bin`.
+     */
+    private fun wasmEnvironment(
+        pkg: File,
+        abi: PyO3Abi,
+    ): Map<String, String> {
+        check(RustWasm.RUST_TRIPLE in environment.rustTargets) {
+            "The Rust target ${RustWasm.RUST_TRIPLE} is not installed. Run `rustup target add ${RustWasm.RUST_TRIPLE}`, then build again."
+        }
+        check(environment.rustSrc) {
+            "wasm32-emscripten rebuilds Rust's standard library (build-std), which needs its source. " +
+                "Run `rustup component add rust-src`, then build again."
+        }
+        val cross = wasmCross(pkg)
+        val bin = File(pkg, "build/packpack/cargo/wasm32-emscripten/bin")
+        return RustWasm.environment(
+            RustWasm.wrapper(File(bin, "cc"), cross.c),
+            RustWasm.wrapper(File(bin, "c++"), cross.cpp),
+            RustWasm.wrapper(File(bin, "ar"), cross.ar),
+            RustWasm.pythonLib(cross.target),
+            abi.crossPythonVersion,
+        )
     }
 
     /** The cross-compile environment for an Android [triple]: the NDK's clang and the target Python's libpython. */
@@ -550,6 +759,27 @@ open class Cargo(
             "CARGO_TARGET_${key.uppercase()}_RUSTFLAGS" to
                 "-C link-arg=-L${lib.path} -C link-arg=-l${ldLibrary.removePrefix("lib").removeSuffix(".so")}",
         )
+    }
+
+    /**
+     * The target Python's `python.exe` for a Windows [canonical] target that is this machine's own architecture
+     * but not the JVM's (#150): it runs natively, so maturin reads its configuration from it.
+     */
+    private fun windowsTargetInterpreter(
+        pkg: File,
+        canonical: String,
+        installDirName: String,
+    ): File {
+        check(canonical in environment.rustTargets) {
+            "The Rust target $canonical is not installed. Run `rustup target add $canonical`, then build again."
+        }
+        return generateSequence(pkg) { it.parentFile }
+            .map { File(it, "$installDirName/python.exe") }
+            .firstOrNull { it.isFile }
+            ?: throw IllegalStateException(
+                "No Python for $canonical under a '$installDirName' directory above $pkg. " +
+                    "Run `pypackpack python install 3.15t $canonical` first.",
+            )
     }
 
     /** The cross-compile environment for a Linux [canonical] target: its Rust target and target Python's `lib` directory. */
@@ -593,10 +823,12 @@ open class Cargo(
             interpreter?.let { addAll(listOf("--interpreter", it.path)) }
             addAll(listOf("--out", out.path))
             addAll(listOf("--target-dir", targetDir.path))
-            if (crate.noDefaultFeatures) add("--no-default-features")
-            val features = crate.cargoFeatures
-            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
-            if (release) add("--release")
+            addAll(crate.cargoOptions(release))
+            if (crate.maturin.strip) add("--strip")
+            if (crate.maturin.rustcArgs.isNotEmpty()) {
+                add("--")
+                addAll(crate.maturin.rustcArgs)
+            }
         }
 
     private fun placeExtension(
@@ -629,31 +861,34 @@ open class Cargo(
     }
 }
 
+/** The Windows triples the Cargo backend builds on their own machine, and the directory `installPython` puts their Python in. */
+private val WINDOWS_DIRS = mapOf("x86_64-pc-windows-msvc" to "windows_amd64", "aarch64-pc-windows-msvc" to "windows_arm64")
+
 /** The canonical Android triples the Cargo backend builds, and the directory `installPython` puts their Python in. */
-private val ANDROID_DIRS = mapOf("aarch64-linux-android" to "android_arm64", "x86_64-linux-android" to "android_x86_64")
+internal val ANDROID_DIRS = mapOf("aarch64-linux-android" to "android_arm64", "x86_64-linux-android" to "android_x86_64")
 
 /** An iOS target: its Rust triple, `installPython`'s directory, and the XCframework slice and lib directory. */
-private data class IosTarget(
+internal data class IosTarget(
     val rustTriple: String,
     val installDirName: String,
     val slice: String,
     val libDir: String,
 )
 
-private val IOS_TARGETS = mapOf(
+internal val IOS_TARGETS = mapOf(
     "arm64-apple-ios" to IosTarget("aarch64-apple-ios", "ios_arm64", "ios-arm64", "lib-arm64"),
     "arm64-apple-ios-simulator" to IosTarget("aarch64-apple-ios-sim", "ios_simulator_arm64", "ios-arm64_x86_64-simulator", "lib-arm64"),
     "x86_64-apple-ios-simulator" to IosTarget("x86_64-apple-ios", "ios_simulator_x86_64", "ios-arm64_x86_64-simulator", "lib-x86_64"),
 )
 
 /** A Linux cross-compile target: its Rust triple, `installPython`'s directory, and maturin `--compatibility` tag. */
-private data class LinuxCrossTarget(
+internal data class LinuxCrossTarget(
     val rustTriple: String,
     val installDirName: String,
     val compatibility: String,
 )
 
-private val LINUX_CROSS_TARGETS = mapOf(
+internal val LINUX_CROSS_TARGETS = mapOf(
     "x86_64-unknown-linux-gnu" to LinuxCrossTarget("x86_64-unknown-linux-gnu", "linux_x86_64", "manylinux_2_17"),
     "aarch64-unknown-linux-gnu" to LinuxCrossTarget("aarch64-unknown-linux-gnu", "linux_arm64", "manylinux_2_17"),
     "x86_64-manylinux2014" to LinuxCrossTarget("x86_64-unknown-linux-gnu", "linux_x86_64", "manylinux_2_17"),
@@ -667,7 +902,7 @@ private val LINUX_CROSS_TARGETS = mapOf(
 private const val SLICE_KEY = "pypackpack.ios.slice"
 
 /** `<dir>/<relative>` in the nearest directory at or above [startDir] that has one. */
-private fun findTargetDir(
+internal fun findTargetDir(
     startDir: File,
     relative: String,
 ): File? =
@@ -682,13 +917,17 @@ private fun findTargetPythonLib(
 ): File? = findTargetDir(startDir, "$installDirName/prefix/lib")
 
 /** A string value from the target Python's `_sysconfigdata_*.py` under [lib]. */
-private fun readSysconfigValue(
+internal fun readSysconfigValue(
     lib: File,
     key: String,
 ): String? =
     lib.walkTopDown().maxDepth(2).firstOrNull { it.isFile && it.name.startsWith("_sysconfigdata") && it.name.endsWith(".py") }
         ?.readText()
-        ?.let { Regex("'${Regex.escape(key)}':\\s*(?:'([^']*)'|([0-9]+))").find(it)?.groupValues?.let { g -> g[1].ifEmpty { g[2] } } }
+        // CPython writes single quotes; python-build-standalone writes double quotes, one key per line.
+        ?.let {
+            Regex("""(['"])${Regex.escape(key)}\1:\s*(?:'([^']*)'|"([^"]*)"|(-?[0-9]+))""").find(it)?.groupValues
+                ?.let { g -> g[2].ifEmpty { g[3].ifEmpty { g[4] } } }
+        }
 
 private fun runCommand(
     command: List<String>,

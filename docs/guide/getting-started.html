@@ -34,7 +34,7 @@
 <section>
 <h2><span data-lang="en">2. Install the command line</span><span data-lang="ko">2. 명령줄 도구 설치</span></h2>
 <pre><code class="language-shell">uv tool install pypackpack   # puts pypackpack and ppp on PATH
-ppp --version                # from 0.3.0; on 0.2.0 use ppp version
+ppp --version                # pypackpack's version; ppp version adds uv's
 ppp version                  # pypackpack and uv versions
 ppp --help
 uvx pypackpack --help        # or run it without installing</code></pre>
@@ -59,12 +59,12 @@ ppp target add aarch64-linux-android arm64-apple-ios</code></pre>
 ├── pyproject.toml                 # [tool.ppp.dependencies].platforms, [tool.uv.workspace].members
 └── packages/core/
     ├── pyproject.toml
-    ├── src/main/__init__.py       # platform-common code
-    ├── src/android/__init__.py    # one directory per target family, from `target add`
-    ├── src/ios/__init__.py
+    ├── src/main/core/__init__.py      # the import package, platform-common code
+    ├── src/android/core/__init__.py   # one directory per target family, from `target add`
+    ├── src/ios/core/__init__.py
     ├── src/test/test_import.py
     └── build/{crossenv,packpack}/</code></pre>
-<div class="note"><p data-lang="en">Put your modules in a package directory such as <code>src/main/core/</code>. With only the scaffold's <code>src/main/__init__.py</code>, <code>ppp build</code> falls back to scanning <code>src/</code> and installs <code>main</code>, <code>android</code> and <code>ios</code> as top-level packages.</p><p data-lang="ko">모듈은 <code>src/main/core/</code> 같은 패키지 디렉터리에 두세요. 스캐폴드의 <code>src/main/__init__.py</code> 만 있으면 <code>ppp build</code> 가 <code>src/</code> 를 대신 훑어 <code>main</code>, <code>android</code>, <code>ios</code> 를 최상위 패키지로 설치합니다.</p></div>
+<div class="note"><p data-lang="en">Your modules go in the import package, <code>src/main/core/</code>; <code>src/android/core/</code> and <code>src/ios/core/</code> add or replace files for one target family. <code>ppp build</code> installs <code>core</code>, and a resource bundle for Android carries <code>core</code> with the Android files on top. A package made before this layout, with a flat <code>src/main/__init__.py</code>, keeps flat family folders and builds as before.</p><p data-lang="ko">모듈은 임포트 패키지 <code>src/main/core/</code> 에 둡니다. <code>src/android/core/</code>, <code>src/ios/core/</code> 는 한 타깃 계열의 파일을 더하거나 바꿉니다. <code>ppp build</code> 는 <code>core</code> 를 설치하고, Android 용 resource 번들은 <code>core</code> 위에 Android 파일을 얹어 담습니다. 이 레이아웃 이전에 만든 패키지 (평평한 <code>src/main/__init__.py</code>) 는 계열 폴더도 평평하게 유지하고 예전처럼 빌드됩니다.</p></div>
 </section>
 
 <section>
@@ -82,7 +82,7 @@ ppp core tree --target arm64-apple-ios</code></pre>
 # → packages/core/dist/aarch64-apple-darwin/debug/instant/   (meson install --destdir)
 ppp build core resource --target aarch64-linux-android
 # → packages/core/build/packpack/resource/debug/instant/     (the bundle python-multiplatform loads)</code></pre>
-<p data-lang="en"><code>ppp build</code> generates a <code>meson.build</code>, compiles C/C++ extensions and installs the package for the host. It does not cross-compile C/C++ yet. Given a bundle kind (<code>source</code> or <code>resource</code>), <code>build</code> also bundles: see <a href="guide-build.html">Build levels &amp; bundles</a>. Next: <a href="guide-projects.html">Projects, targets &amp; dependencies</a>.</p><p data-lang="ko"><code>ppp build</code> 는 <code>meson.build</code> 를 생성하고, C/C++ 확장을 컴파일하고, 호스트용으로 패키지를 설치합니다. C/C++ 크로스 컴파일은 아직 하지 않습니다. 번들 종류 (<code>source</code> 또는 <code>resource</code>) 를 주면 <code>build</code> 가 번들까지 만듭니다: <a href="guide-build.html">빌드 레벨과 번들</a> 을 보세요. 다음: <a href="guide-projects.html">프로젝트, 타깃, 의존성</a>.</p>
+<p data-lang="en"><code>ppp build</code> generates a <code>meson.build</code>, compiles C/C++ extensions and installs the package for the host, or, with <code>--target</code>, cross-builds it for Linux, Android or iOS against that target's Python from <code>ppp python install 3.15t &lt;target&gt;</code>. Given a bundle kind (<code>source</code> or <code>resource</code>), <code>build</code> also bundles: see <a href="guide-build.html">Build levels &amp; bundles</a>. Next: <a href="guide-projects.html">Projects, targets &amp; dependencies</a>.</p><p data-lang="ko"><code>ppp build</code> 는 <code>meson.build</code> 를 생성하고, C/C++ 확장을 컴파일하고, 호스트용으로 패키지를 설치합니다. <code>--target</code> 을 주면 <code>ppp python install 3.15t &lt;target&gt;</code> 으로 받은 그 타깃의 Python 으로 Linux·Android·iOS 용 교차 빌드를 합니다. 번들 종류 (<code>source</code> 또는 <code>resource</code>) 를 주면 <code>build</code> 가 번들까지 만듭니다: <a href="guide-build.html">빌드 레벨과 번들</a> 을 보세요. 다음: <a href="guide-projects.html">프로젝트, 타깃, 의존성</a>.</p>
 </section>
 </article></div>
 </main>

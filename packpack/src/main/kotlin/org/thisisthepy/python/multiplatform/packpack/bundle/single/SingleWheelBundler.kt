@@ -5,6 +5,7 @@ import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowin
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleResult
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.WheelBytecode
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.PythonTags
 import org.thisisthepy.python.multiplatform.packpack.bundle.RenderedWheelMetadata
@@ -100,9 +101,9 @@ import java.util.zip.ZipOutputStream
  *   example tag, and `SUPPORTED_TARGETS` carries no iOS version of its own -- except the arm64
  *   simulator, `14.0`: Rust's `aarch64-apple-ios-sim` cannot target lower, so the Cargo backend's
  *   extensions for it are 14.0 binaries (#118).
- * - **wasm** (`wasm32-emscripten`, CPython `sysconfig.get_platform()` / PEP 783 spelling, #82):
- *   `emscripten_<pin>_wasm32`, with the Emscripten SDK version pinned in [Platforms.EMSCRIPTEN_VERSION_TAG]
- *   (`4_0_19`).
+ * - **wasm** (`wasm32-emscripten`, #82): PEP 783's `pyemscripten_2026_0_wasm32`
+ *   ([Platforms.wasmPlatformTag]), the platform tag python-multiplatform's 3.15t runtime reports from its own
+ *   sysconfig; `cp315t` keeps it apart from Pyodide's GIL wheels (team lead 2026-11-27).
  *
  * ### 3. What goes in the archive
  *
@@ -186,10 +187,17 @@ class SingleWheelBundler : BundlerInterface {
             }
             val sitePackages = findSitePackages(destdir)
 
-            val payload = collectPayload(sitePackages)
-            require(payload.isNotEmpty()) {
+            val installed = collectPayload(sitePackages)
+            require(installed.isNotEmpty()) {
                 "No installed files found under ${sitePackages.absolutePath}. Run `pypackpack build $packageName` first."
             }
+            val staging = WheelBytecode.stagingDir(packageDir, BundleType.SINGLE, request.buildType)
+            val payload =
+                if (request.buildLevel == WheelBytecode.LEVEL) {
+                    WheelBytecode.compile(packageDir, installed, keepSource = request.buildType != "release", stagingDir = staging)
+                } else {
+                    installed
+                }
 
             val escapedName = packageName.wheelEscaped()
             val platformTag = platformTag(canonicalTarget, descriptor.family, request.minSdk)
@@ -212,6 +220,7 @@ class SingleWheelBundler : BundlerInterface {
                 tags = tags,
                 rootIsPurelib = rootIsPurelib,
             )
+            staging.deleteRecursively()
 
             val manifestFile = File(outputDir, "$distInfoDir/RECORD")
 
@@ -359,7 +368,7 @@ class SingleWheelBundler : BundlerInterface {
         if (suffix != "emscripten") {
             throw IllegalArgumentException("Unsupported wasm target (expected 'wasm32-emscripten'): $canonicalTarget")
         }
-        return "emscripten_${Platforms.EMSCRIPTEN_VERSION_TAG}_${rawArch(canonicalTarget)}"
+        return Platforms.wasmPlatformTag(rawArch(canonicalTarget))
     }
 
     private fun linuxPlatformTag(canonicalTarget: String): String {
