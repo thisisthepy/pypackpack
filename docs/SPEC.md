@@ -940,6 +940,14 @@ macOS.
   backend's Android path sets them. The Rust target must be installed (`rustup target add <triple>`). Another
   cross target is refused naming it. Status: unit test `CrossBuildTest.maturinGetsTheRustTargetAndThePyO3CrossEnvironmentOnAndroidOnly`;
   real build `CrossSdistRealBuildTest` (a PyO3 0.30 crate, wheel `cp315t-android_24_arm64_v8a`, aarch64 ELF).
+  **Android build scripts** (#201, measured in Gemstone run 47289065568: tokenizers 0.23.3's `onig_sys` and hf-xet
+  1.8.0's `aws-lc-sys` need the NDK compiler): the `CC_` / `CXX_` / `AR_<triple>` wrappers and Cargo's linker run the
+  NDK's `<triple>24-clang`, `<triple>24-clang++` and `llvm-ar` of the NDK the Meson cross build resolves, which cc-rs build
+  scripts read; cmake-rs ones get `CMAKE_TOOLCHAIN_FILE_<triple>` and `TARGET_CMAKE_TOOLCHAIN_FILE` (target only, so host
+  build scripts keep the host's CMake) naming `<ndk>/build/cmake/android.toolchain.cmake`, with `ANDROID_ABI`
+  (`arm64-v8a`, `x86_64`), `ANDROID_PLATFORM = android-24` and `ANDROID_NDK_ROOT`. Status: partial: unit test
+  `CrossBuildTest.maturinOnAndroidGetsTheNdkCAndCmakeToolchainForCargoBuildScripts` (fake NDK, both Android targets);
+  the Gemstone PoC building tokenizers and hf-xet for `aarch64-linux-android` is not yet run.
   **iOS** (#182; team lead 2026-11-27; stable Rust): `arm64-apple-ios`, `arm64-apple-ios-simulator` and
   `x86_64-apple-ios-simulator` too, with Rust's triples (`aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`).
   `PYO3_CROSS_LIB_DIR` is the slice's own architecture directory (`lib-arm64`; a simulator slice holds two),

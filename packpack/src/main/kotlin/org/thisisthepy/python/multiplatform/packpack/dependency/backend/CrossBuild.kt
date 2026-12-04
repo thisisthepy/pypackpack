@@ -498,6 +498,16 @@ open class CrossSdistBuilder(
         ).apply {
             // rustc and the cc crate read the deployment target the wheels are tagged with (ios_13_0_*).
             if (ios != null) put("IPHONEOS_DEPLOYMENT_TARGET", IOS_MIN_VERSION)
+            // #201: cmake-rs build scripts (aws-lc-sys) configure with the NDK's own toolchain file, for the ABI and
+            // API level the wheels are tagged with; cc-rs ones (onig_sys) already have CC_/CXX_/AR_ above.
+            cross.ndkRoot?.takeIf { canonicalTarget in ANDROID_RUST_TARGETS }?.let { ndk ->
+                val toolchain = File(ndk, "build/cmake/android.toolchain.cmake").absolutePath
+                put("CMAKE_TOOLCHAIN_FILE_$key", toolchain)
+                put("TARGET_CMAKE_TOOLCHAIN_FILE", toolchain)
+                put("ANDROID_ABI", ANDROID_ABIS.getValue(canonicalTarget))
+                put("ANDROID_PLATFORM", "android-$ANDROID_API_LEVEL")
+                put("ANDROID_NDK_ROOT", ndk.absolutePath)
+            }
         }
     }
 
@@ -570,6 +580,9 @@ open class CrossSdistBuilder(
     internal companion object {
         /** The Android targets a `maturin` sdist is cross-built for; pypackpack's triples are Rust's here. */
         val ANDROID_RUST_TARGETS = listOf("aarch64-linux-android", "x86_64-linux-android")
+
+        /** The NDK's `ANDROID_ABI` for each Android target (#201). */
+        val ANDROID_ABIS = mapOf("aarch64-linux-android" to "arm64-v8a", "x86_64-linux-android" to "x86_64")
 
         /** Whether [backend] (`build-backend`) is maturin's PEP 517 backend. */
         fun isMaturin(backend: String): Boolean = backend.substringBefore(':').trim().let { it == "maturin" || it.startsWith("maturin.") }

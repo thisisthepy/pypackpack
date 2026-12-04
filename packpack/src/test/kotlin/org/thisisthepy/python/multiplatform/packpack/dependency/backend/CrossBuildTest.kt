@@ -362,7 +362,8 @@ class CrossBuildTest {
             assertEquals(File(wrappers, "cc").absolutePath, env["CARGO_TARGET_${key.uppercase()}_LINKER"])
             val toolchain = File(ndkRoot, "build/cmake/android.toolchain.cmake").absolutePath
             assertEquals(toolchain, env["CMAKE_TOOLCHAIN_FILE_$key"], "cmake-rs reads the target-scoped toolchain file")
-            assertEquals(toolchain, env["CMAKE_TOOLCHAIN_FILE"])
+            assertEquals(toolchain, env["TARGET_CMAKE_TOOLCHAIN_FILE"], "the target only, not host build scripts")
+            assertEquals(null, env["CMAKE_TOOLCHAIN_FILE"])
             assertEquals(abi, env["ANDROID_ABI"])
             assertEquals("android-24", env["ANDROID_PLATFORM"])
             assertEquals(ndkRoot.absolutePath, env["ANDROID_NDK_ROOT"])

@@ -17,6 +17,8 @@ data class MesonCross(
     val system: String,
     val subsystem: String?,
     val cpuFamily: String,
+    /** The resolved Android NDK, for Android targets: build scripts that run CMake get its own toolchain file (#201). */
+    val ndkRoot: File? = null,
 ) {
     /** The Meson cross file (`--cross-file`). */
     fun crossFileText(): String =
@@ -83,7 +85,7 @@ data class MesonCross(
                     )
                     val cc = ndk.compilerBinary(root, canonicalTarget, null)
                     val bin = cc.parentFile
-                    MesonCross(python, listOf(cc.path), listOf(cc.path.replace("-clang", "-clang++")), listOf(File(bin, "llvm-ar").path), "android", null, cpu)
+                    MesonCross(python, listOf(cc.path), listOf(cc.path.replace("-clang", "-clang++")), listOf(File(bin, "llvm-ar").path), "android", null, cpu, root)
                 }
                 canonicalTarget in IOS_TARGETS -> {
                     val sdk = if (canonicalTarget.endsWith("-simulator")) "iphonesimulator" else "iphoneos"
