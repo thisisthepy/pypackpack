@@ -201,6 +201,7 @@ Files marked *placeholder* hold a declaration with no behaviour, or a class that
         - ArchiveWriter.kt  # deterministic .tar.gz (ustar prefix, PAX past it) and .zip writing (binary bundle)
         - Checksum.kt  # SHA-256 of a file, and verification against a pinned digest
         - FileTree.kt  # deleting a tree without following symbolic links out of it (#96)
+        - MiniJson.kt  # small JSON reader for deploy servers' answers (no JSON dependency, #158)
         - Workspace.kt  # project/workspace root discovery, workspace member listing
         - toml
           - TomlEditor.kt  # style-preserving TOML editor (tables/arrays/values)
@@ -271,7 +272,7 @@ Files marked *placeholder* hold a declaration with no behaviour, or a class that
       - deploy
         - DeployInterface.kt  # factory pattern; DeployType, DeployRequest, DeployResult
         - DefaultDeployer.kt  # placeholder (refuses)
-        - ArtifactProtocol.kt  # ppp artifact protocol v1 client (ResourceHub, BrainWave; #158)
+        - ArtifactProtocol.kt  # ppp artifact protocol v1 client (ResourceHub, BrainWave, patch ledger; #158)
         - reference
           - ReferenceArtifactServer.kt  # reference server of that protocol (tests, trials)
         - resource
@@ -1137,9 +1138,9 @@ agent proposal, not confirmed. Status: implemented.
   alone. The command line wins; an unknown value is refused before compiling; absent, `binary`.
   `cli/.../BuildCommandTest.kt`.
 
-Not yet implemented (target). Status: planned, in 1.0 (#158, blocked on a server)
-
-- Server-side patch version tracking (base version ledger, server management page).
+Server-side patch version tracking (base version ledger, server management page): Status: partial (#158).
+Specified and tested as the *patch version ledger* of the ppp artifact protocol (*Package deployment*); no
+command records a patch yet, because patches are deployed to FastTrack, after 1.0.
 
 #### Rust extension modules (Cargo backend)
 
@@ -1510,7 +1511,7 @@ There is no `pypackpack bundle` command.
   - Compares current package files (from `<package>/dist/<canonical target>/<build type>/<build level>`) against baseline entries by path and SHA-256.
   - Records added and modified files in full; removed files in a text manifest (`PATCH-MANIFEST`).
   - Supports the `instant`, `bytecode`, `mixed` and `native` build levels.
-  - Patch *version tracking* (base version, patch number) is planned.
+  - Patch *version tracking* (base version, patch number) is the server's: *Package deployment*, *Patch version ledger*.
 - `resource`: Produces a resource layout consumable by python-multiplatform/toolchain.
   - Status: implemented. `packpack/.../bundle/resource/ResourceBundlerTest.kt`.
   - A directory, not an archive: `python/` (the payload, meant to be placed on `sys.path`) beside `resource-manifest.json` (identity, target, per-file SHA-256; sorted, no timestamp).
@@ -1687,6 +1688,35 @@ a manifest that lists blobs by hash.
 
 Both kinds take no bundle type: `deploy <package> resource single` is refused.
 
+##### Patch version ledger
+
+Status: partial (#158): the client API and the reference server are implemented and tested
+(`packpack/.../deploy/PatchLedgerTest.kt`, `packpack/.../utils/MiniJsonTest.kt`); no command calls it yet,
+because a `patch` bundle is deployed to FastTrack, after 1.0, and no real server runs it. The team lead
+placed it in 1.0 as protocol v1 endpoints (2026-12-11, toolchain session: "#158 ledger는 (a) 지금 protocol v1
+endpoint로 명세+client+reference-server 테스트(1.0에 포함)"). The endpoints, fields and the page are an agent
+proposal under that decision.
+
+The server keeps, for each package and base version, the numbered list of patches made against it (a `patch`
+bundle, `*.whl.patch`, which `WheelPatchBundler` names `<name>-<base>_to_<new>-...`). Numbers start at 1 for
+each base version and are assigned by the server. The same authentication and base URL as above apply.
+
+- `POST <url>/v1/patches/<name>/<base version>`, body `{"newVersion": "...", "archiveSha256": "<hex>",
+  "archiveName": "..."}`, after the archive was uploaded as a blob (steps 1 and 2 above). `201 {"number": n}`
+  records it as the next patch; `200 {"number": n}` when that archive and new version are already recorded
+  (a repeated call keeps its number); `409` when the new version is recorded with another archive; `422`
+  when the archive blob is absent; `400` for a malformed body.
+- `GET <url>/v1/patches/<name>/<base version>` answers `{"packageName", "baseVersion", "patches": [{"number",
+  "newVersion", "archiveSha256", "archiveName"}, ...]}` in number order; no patches is an empty list, not 404.
+- `GET <url>/v1/patches/<name>` answers `{"packageName", "baseVersions": [{"baseVersion", "latest"}, ...]}`.
+- `GET <url>/manage` is the server management page: an HTML table of every package, base version and patch.
+  It needs the token like every other path.
+- `<name>` is PEP 503-normalized by the client. The library API is `ArtifactProtocolClient.recordPatch(archive,
+  packageName, baseVersion, newVersion, dryRun)`, `patchHistory(name, base)` and `patchBases(name)`; a dry run
+  asks only which blob is missing and records nothing.
+- The client reads answers with a small JSON reader of its own (`utils/MiniJson.kt`), so key order and
+  whitespace do not matter and the library adds no JSON dependency.
+
 The reference server is `packpack/.../deploy/reference/ReferenceArtifactServer.kt`: the protocol above over
 `com.sun.net.httpserver` (in the JDK), storing blobs and manifests under a directory and accepting one
 token. It is in the library so the tests of both source sets, and anyone who wants to try a deploy, can
@@ -1699,6 +1729,6 @@ Status: planned. Each refuses with a "not implemented" message and exit code 1
 
 - `code binary|patch` → FastTrack (`FastTrackAPI`), for apps: no FastTrack server exists. After 1.0 (owner,
   2026-11-21, relayed by the team lead: "FastTrack deploy must exist, after 1.0").
-- Implement patch feature
-  - Let's go with a git-like concept for patch uploads (the concern is speed, parallel processing)
-  - Need change upload, a server management page, client code
+- The sheet's patch feature ("Let's go with a git-like concept for patch uploads (the concern is speed,
+  parallel processing)"; "Need change upload, a server management page, client code"): the protocol's blobs
+  and the *Patch version ledger* above are that design; the FastTrack upload that uses them is after 1.0.

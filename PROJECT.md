@@ -60,7 +60,7 @@ Python 확보, 의존성 해석(`uv`), 컴파일(Meson), 번들링을 맡는다.
 **계획 (빈 파일이거나 없음)**: 아래 두 가지를 빼고 모두 1.0 범위 (오너, 2026-11-21 21:55, 팀 리드 전달: "전부 1.0에 넣어", 범위 축소 금지 22:05). 항목은 `docs/SPEC.md` *1.0 scope*
 - MSVC/XCode/Emscripten 백엔드 (`binary` 번들은 #156 에서 구현)
 - 컴파일은 TypedPython 이 맡음 (오너 2026-11-21: Nuitka·Cython·Lpython 은 빌드 백엔드가 아니라 벤치마크 비교로만 남김, "Lpython도 비교군으로만"; 비교는 python-multiplatform `benchmarks/typedpython/`). 빈 자리표시 파일은 삭제
-- `deploy`: `code single|fat` 만 PyPI 로 (`uv publish`, `--publish-url`·`--dry-run`, 토큰 저장 없음, #90). `resource` 는 ResourceHub, `weight` 는 BrainWave 로 ppp artifact 프로토콜 v1 (이 레포가 정의, 팀 리더 승인 2026-12-11) 로 업로드: `--publish-url` 필수, 토큰은 `PPP_RESOURCEHUB_TOKEN`/`PPP_BRAINWAVE_TOKEN` 환경변수만. 레퍼런스 서버 (`deploy/reference/ReferenceArtifactServer.kt`) 로 테스트. 실제 서버 업로드는 서버가 생기면 (#158)
+- `deploy`: `code single|fat` 만 PyPI 로 (`uv publish`, `--publish-url`·`--dry-run`, 토큰 저장 없음, #90). `resource` 는 ResourceHub, `weight` 는 BrainWave 로 ppp artifact 프로토콜 v1 (이 레포가 정의, 팀 리더 승인 2026-12-11) 로 업로드: `--publish-url` 필수, 토큰은 `PPP_RESOURCEHUB_TOKEN`/`PPP_BRAINWAVE_TOKEN` 환경변수만. 레퍼런스 서버 (`deploy/reference/ReferenceArtifactServer.kt`) 로 테스트. 실제 서버 업로드는 서버가 생기면 (#158). 패치 버전 원장 (`/v1/patches/<name>/<base>`, `/manage` 관리 페이지) 도 같은 프로토콜로 명세·클라이언트 API·레퍼런스 서버 테스트 (팀 리더 2026-12-11 (a), 1.0 포함). CLI 연결은 1.0 이후 FastTrack 과 함께
 - 패치 버전 추적
 - 1.0 이후 (오너 결정): FastTrack 배포 (`binary`·`patch`), 코드 최소화(minification, SPEC *Code minification*)
 
