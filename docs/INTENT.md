@@ -72,7 +72,11 @@ need patches to build), `pip-central` (a closed-source service distributing them
 - **Not the Python runtime.** Loading a bundle, `sys.path`, and reacting to a hot-reload signal
   happen in `python-multiplatform`. The `resource` bundle is the handoff format between the two.
 - **Not a package index or a deploy server.** `deploy` uploads to servers someone else runs (PyPI,
-  FastTrack, ResourceHub); `pip-central` and `brainWave/intelliPush` are separate projects.
+  FastTrack, ResourceHub, BrainWave); `pip-central` and `brainWave/intelliPush` are separate projects.
+  Because no ResourceHub or BrainWave server existed, this repository defines the upload protocol they
+  speak and ships a reference server for it (team lead, 2026-12-11: "서버가 없으니 이 레포가 API와 레퍼런스
+  서버를 정의하는 쪽으로 승인"). The reference server is a test and trial aid, not a service this project
+  runs.
   > Inferred: confirm with the maintainer. The SPEC lists the destinations as clients
   > (`ResourceHubAPI.kt # deploy client`, `FastTrackAPI.kt # deploy client`), not as servers to
   > build here.

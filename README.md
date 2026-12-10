@@ -135,7 +135,8 @@ item-by-item contract.
 | Build levels: `instant` / `bytecode` | ✅ / 🟡 (`resource` only) |
 | Build levels: `native` / `mixed` | 🟡 `resource` bundle only (macOS, Linux host, Android arm64) |
 | `deploy code single\|fat` to PyPI (`uv publish`) | ✅ implemented |
-| `deploy` to FastTrack and ResourceHub, code push, `binary` bundle | ⏳ planned |
+| `deploy resource` to ResourceHub, `deploy weight` to BrainWave | 🟡 client and reference server tested; no real server yet |
+| `deploy` to FastTrack, code push, `binary` bundle | ⏳ planned |
 
 ## 📖 Documentation
 
