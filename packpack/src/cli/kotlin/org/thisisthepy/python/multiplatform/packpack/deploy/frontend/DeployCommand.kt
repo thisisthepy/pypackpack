@@ -17,9 +17,10 @@ import org.thisisthepy.python.multiplatform.packpack.utils.resolveWorkspacePacka
 import java.io.File
 
 /**
- * `deploy <package> [code|resource|weight] [<bundle type>]` (`docs/SPEC.md` *Package deployment*). Today
- * only `code single|fat` works: the wheel goes to PyPI through `uv publish`. The seams ([deployerFor],
- * [workspaceDir]) are for tests.
+ * `deploy <package> [code|resource|weight] [<bundle type>]` (`docs/SPEC.md` *Package deployment*): `code
+ * single|fat` goes to PyPI through `uv publish`, `resource` to ResourceHub and `weight` to BrainWave over the
+ * ppp artifact protocol; `code binary|patch` (FastTrack) refuses. The seams ([deployerFor], [workspaceDir])
+ * are for tests.
  */
 class DeployCommand(
     private val deployerFor: (DeployType) -> DeployInterface = DeployInterface::create,
@@ -29,13 +30,13 @@ class DeployCommand(
 
     val packageName by argument(help = "Package name")
     val deployType by argument(help = "Deploy type (code/source, resource, weight)").default("code")
-    val bundleType by argument(help = "Bundle type: single or fat go to PyPI; binary (default) or patch to FastTrack").optional()
+    val bundleType by argument(help = "Bundle type, code only: single or fat go to PyPI; binary (default) or patch to FastTrack").optional()
 
     val type by option("--type", help = "Specify the build type (default: debug)").default("debug")
     val level by option("--level", help = "Specify the build level (default: instant)").default("instant")
     val target by option("--target", help = "Specify the build target")
-    val publishUrl by option("--publish-url", help = "Upload URL for PyPI deploys (uv publish --publish-url), e.g. TestPyPI")
-    val dryRun by option("--dry-run", help = "Go through the upload without publishing (uv publish --dry-run)").flag()
+    val publishUrl by option("--publish-url", help = "Server URL: for code, uv publish --publish-url (e.g. TestPyPI); for resource and weight, the ResourceHub or BrainWave URL (required)")
+    val dryRun by option("--dry-run", help = "Go through the upload without publishing (uv publish --dry-run; for resource and weight, only ask what is missing)").flag()
 
     override fun run() {
         val dt = DeployType.fromId(deployType)
@@ -43,10 +44,13 @@ class DeployCommand(
         val packageDir = runCatching { resolveWorkspacePackageDir(findWorkspaceRoot(workspaceDir), packageName) }
             .getOrElse { fail("Deploy failed for package '$packageName': ${it.message}") }
 
+        if (dt != DeployType.CODE && bundleType != null) {
+            fail("'${dt.id}' deploys take no bundle type, but '$bundleType' was given.")
+        }
         val request = DeployRequest(
             packageDir = packageDir,
             deployType = dt,
-            bundleType = bundleType ?: "binary",
+            bundleType = if (dt == DeployType.CODE) bundleType ?: "binary" else bundleType.orEmpty(),
             target = target,
             buildType = type,
             buildLevel = level,
