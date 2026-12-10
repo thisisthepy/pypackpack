@@ -131,7 +131,8 @@ BundlerInterface.create(BundleType.RESOURCE).bundle(
 | 빌드 레벨: `instant` / `bytecode` | ✅ / 🟡 (`resource` 만) |
 | 빌드 레벨: `native` / `mixed` | 🟡 `resource` 번들만 (macOS, Linux 호스트, Android arm64) |
 | PyPI 로의 `deploy code single\|fat` (`uv publish`) | ✅ 구현 |
-| FastTrack·ResourceHub 로의 `deploy`, 코드 푸시, `binary` 번들 | ⏳ 계획 |
+| ResourceHub 로의 `deploy resource`, BrainWave 로의 `deploy weight` | 🟡 클라이언트와 레퍼런스 서버는 테스트됨. 실제 서버는 아직 없음 |
+| FastTrack 으로의 `deploy`, 코드 푸시, `binary` 번들 | ⏳ 계획 |
 
 ## 📖 문서
 
