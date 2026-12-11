@@ -45,6 +45,28 @@ object PythonDistributions {
 
     private const val SUMS_3_15_0 = "python-build-standalone $PBS_RELEASE_3_15_0 SHA256SUMS"
 
+    private const val PMP_WASM_3_15_0T =
+        "https://github.com/thisisthepy/python-multiplatform/releases/download/cpython-3.15.0t-wasm"
+
+    /**
+     * 3.15.0t for `wasm32-emscripten` (#82): python-multiplatform's free-threaded pthreads build on Emscripten
+     * 5.0.3 (CPython d220409a13b7, python-multiplatform e5c4a05), laid out as
+     * `python/{include/python3.15t, lib/libpython3.15t.a, lib/python3.15t/_sysconfigdata*.py, runtime/}`.
+     * Design (a), team lead 2026-11-30; published with the owner's approval (team lead, 2026-12-01) as the
+     * `cpython-3.15.0t-wasm` release's `python-3.15.0t-wasm32-emscripten-dev.tar.gz`, packed by
+     * `.github/scripts/wasm/pack_pmp_runtime.py`. The digest is the release's `SHA256SUMS`, re-checked with
+     * `shasum -a 256` on the downloaded asset.
+     */
+    private fun wasm315() = PythonDistribution(
+        version = "3.15.0t",
+        target = "wasm32-emscripten",
+        url = "$PMP_WASM_3_15_0T/python-3.15.0t-wasm32-emscripten-dev.tar.gz",
+        sha256 = "d390a0e771f0c3cb62bf65c6acffe40384de57840f58d3bb562c5c1e77efecc6",
+        provenance = "thisisthepy/python-multiplatform cpython-3.15.0t-wasm SHA256SUMS",
+        stripComponents = 1,
+        prefixFilter = "python/",
+    )
+
     /** `X.Y` shorthands accepted on the command line; both name the free-threaded build. */
     val VERSION_ALIASES: Map<String, String> = mapOf(
             "3.15" to "3.15.0t",
@@ -121,6 +143,7 @@ object PythonDistributions {
             ios315("arm64-apple-ios"),
             ios315("arm64-apple-ios-simulator"),
             ios315("x86_64-apple-ios-simulator"),
+            wasm315(),
         )
 
     /** The pairs `installPython` will install, as `version/target`, in [ALL]'s order. */

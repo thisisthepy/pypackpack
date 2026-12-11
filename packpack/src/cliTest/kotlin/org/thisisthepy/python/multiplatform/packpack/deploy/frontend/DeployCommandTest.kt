@@ -9,6 +9,8 @@ import org.thisisthepy.python.multiplatform.packpack.deploy.DeployInterface
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployRequest
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployResult
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployType
+import org.thisisthepy.python.multiplatform.packpack.deploy.reference.ReferenceArtifactServer
+import org.thisisthepy.python.multiplatform.packpack.deploy.weight.BrainWaveAPI
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -90,6 +92,37 @@ class DeployCommandTest {
         assertEquals(1, result.statusCode, result.output)
         assertTrue("nope" in result.output, result.output)
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun deploy_weightUploadsToTheServerAtPublishUrl() {
+        File(workspace, "packages/core/weights/model.bin").apply { parentFile.mkdirs(); writeText("weights") }
+        val server = ReferenceArtifactServer(File(workspace, ".store"), "cli-token").start()
+        try {
+            val command = DeployCommand(
+                deployerFor = { BrainWaveAPI(mapOf("PPP_BRAINWAVE_TOKEN" to "cli-token")::get) },
+                workspaceDir = workspace,
+            )
+            val result = command.test("core weight --publish-url ${server.baseUrl}")
+
+            assertEquals(0, result.statusCode, result.output)
+            assertTrue("BrainWave" in result.output, result.output)
+            assertTrue("PUT /v1/weights/core/0.1.0" in server.requests, server.requests.toString())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun deploy_resourceAndWeightPassNoBundleTypeAndRefuseOne() {
+        val command = DeployCommand(deployerFor = ::recording, workspaceDir = workspace)
+        assertEquals(0, command.test("core resource --publish-url https://hub.example").statusCode)
+        assertEquals("", requests.single().bundleType)
+
+        val refused = DeployCommand(deployerFor = ::recording, workspaceDir = workspace).test("core weight fat")
+        assertEquals(1, refused.statusCode, refused.output)
+        assertTrue("bundle type" in refused.output, refused.output)
+        assertEquals(1, requests.size)
     }
 
     @Test

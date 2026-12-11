@@ -3,17 +3,24 @@ package org.thisisthepy.python.multiplatform.packpack.dependency.middleware.envi
 import org.thisisthepy.python.multiplatform.packpack.utils.deleteWithoutFollowingLinks
 import kotlinx.coroutines.runBlocking
 import org.thisisthepy.python.multiplatform.packpack.dependency.backend.BackendInterface
+import org.thisisthepy.python.multiplatform.packpack.dependency.backend.CrossSdistBuilder
+import org.thisisthepy.python.multiplatform.packpack.dependency.backend.NoWheelForTargetException
+import org.thisisthepy.python.multiplatform.packpack.dependency.backend.SdistAvailability
 import org.thisisthepy.python.multiplatform.packpack.dependency.middleware.MarkerPolicy
 import org.thisisthepy.python.multiplatform.packpack.utils.Platforms
 import org.thisisthepy.python.multiplatform.packpack.utils.findProjectRoot
 import org.thisisthepy.python.multiplatform.packpack.utils.readProjectName
 import org.thisisthepy.python.multiplatform.packpack.utils.readWorkspaceMembers
 import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlEditor
+import org.thisisthepy.python.multiplatform.packpack.utils.toml.TomlValue
 import java.io.File
 
 private const val PYPROJECT_FILE = "pyproject.toml"
 
-class CrossEnv {
+class CrossEnv(
+    /** Builds sdist-only dependencies for a cross target (docs/SPEC.md *Cross build environment*); a test seam. */
+    private val crossBuilder: CrossSdistBuilder = CrossSdistBuilder(),
+) {
     private lateinit var backend: BackendInterface
 
     private data class PackageSpec(
@@ -232,18 +239,43 @@ class CrossEnv {
                 // implemented (target)" list ("A feature to preserve per-target install results in
                 // separate environments during the sync step").
                 val targetDir = crossEnvTargetDir(packageSpec.directory, target)
-                runBlocking {
-                    backend.installDependenciesToTarget(
-                        targetDir.absolutePath,
-                        target,
-                        installArgs,
-                        packageSpec.directory,
-                    )
-                }.getOrThrow()
+                installTargetBuildingSdists(packageSpec.directory, targetDir, target, installArgs)
             }
 
             "Synchronized package '${packageSpec.input}' for targets: ${normalizedTargets.joinToString(", ")}"
         }
+
+    /**
+     * Installs [target]'s dependencies into [targetDir]. A dependency with only an sdist is built for the
+     * target in the cross environment and the install is repeated with `--find-links` to the built wheels;
+     * a package that fails again after its wheel was built ends it (docs/SPEC.md *Cross build environment*).
+     */
+    private fun installTargetBuildingSdists(
+        packageDir: File,
+        targetDir: File,
+        target: String,
+        installArgs: Map<String, String>,
+    ) {
+        val built = mutableSetOf<String>()
+        while (true) {
+            val args =
+                if (built.isEmpty()) installArgs
+                else installArgs + ("find-links" to crossBuilder.wheelsDir(packageDir, target).absolutePath)
+            val result = runBlocking { backend.installDependenciesToTarget(targetDir.absolutePath, target, args, packageDir) }
+            val failure = result.exceptionOrNull() ?: return
+            val missing = (failure as? NoWheelForTargetException)?.missing
+            if (missing == null || missing.sdist != SdistAvailability.ONLY_SDIST || target == Platforms.detectHostTarget()) throw failure
+            if (!built.add(missing.packageSpec)) {
+                throw IllegalStateException(
+                    "`${missing.packageSpec}` was built for $target in the cross environment, but uv still finds no wheel for it.",
+                    failure,
+                )
+            }
+            crossBuilder.buildFromPyPI(packageDir, target, missing.packageSpec).getOrElse {
+                throw IllegalStateException("`${missing.packageSpec}` has only an sdist and building it for $target failed: ${it.message}", it)
+            }
+        }
+    }
 
     fun showDependencyTree(
         packageName: String,
@@ -483,8 +515,10 @@ class CrossEnv {
             "# ${packageSpec.name}\n",
         )
 
+        // The import package goes inside src/main (and src/<family>), the source roots the build and
+        // bundle scanners read (#188). A flat src/main/__init__.py made `src` the root instead.
         writeFileIfMissing(
-            File(packageDir, "src/main/__init__.py"),
+            File(packageDir, "src/main/$importName/__init__.py"),
             "",
         )
 
@@ -583,8 +617,29 @@ class CrossEnv {
             .map { Platforms.getPlatformFamily(it) }
             .distinct()
             .forEach { family ->
-                writeFileIfMissing(File(packageDir, "src/$family/__init__.py"), "")
+                writeFileIfMissing(File(packageDir, familyInitPath(packageDir, family)), "")
             }
+    }
+
+    /**
+     * Where `target add` puts a family's `__init__.py`: inside the import package
+     * (`src/<family>/<import name>/`), like `src/main/<import name>/` (#188). A package that still has the
+     * old flat `src/main/__init__.py`, or whose pyproject names no project, keeps the flat
+     * `src/<family>/__init__.py`, so its build does not change.
+     */
+    private fun familyInitPath(
+        packageDir: File,
+        family: String,
+    ): String {
+        val name =
+            File(packageDir, "pyproject.toml")
+                .takeIf { it.isFile }
+                ?.let { (TomlEditor(it.readText()).getValue("project", "name") as? TomlValue.String)?.value }
+                ?.takeIf { it.isNotBlank() }
+        if (name == null || File(packageDir, "src/main/__init__.py").isFile) {
+            return "src/$family/__init__.py"
+        }
+        return "src/$family/${name.toImportName()}/__init__.py"
     }
 
     private fun removeTargetsFromPackage(

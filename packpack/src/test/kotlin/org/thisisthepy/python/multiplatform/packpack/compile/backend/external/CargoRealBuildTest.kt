@@ -168,4 +168,91 @@ class CargoRealBuildTest {
             assertEquals(true, platform in loads && minos in loads, "$target: $loads")
         }
     }
+    /**
+     * wasm32-emscripten (#82): the Cargo backend on stable Rust (RustWasm: RUSTC_BOOTSTRAP, build-std with atomics)
+     * against python-multiplatform's 3.15t pthreads runtime, then imported in that runtime under node. Before #82
+     * a stable build loaded nowhere: "mismatch in shared state of memory". Also needs `PPP_WASM_REAL_BUILD=1`,
+     * `PPP_WASM_PYTHON` (the extracted runtime archive: `python/{include,lib,runtime}` inside), `EMSDK` (Emscripten
+     * 5.0.3), the `wasm32-unknown-emscripten` target and `rust-src`, and `node`.
+     */
+    @Test
+    fun `a PyO3 crate builds for wasm32-emscripten on stable Rust and imports in the 3_15t runtime`() {
+        assumeTrue(System.getenv("PPP_CARGO_REAL_BUILD") == "1", "set PPP_CARGO_REAL_BUILD=1 to build a real crate")
+        assumeTrue(System.getenv("PPP_WASM_REAL_BUILD") == "1", "set PPP_WASM_REAL_BUILD=1 (with PPP_WASM_PYTHON and EMSDK) to build for wasm")
+        val wasmPython = System.getenv("PPP_WASM_PYTHON")?.let(::File)
+        assumeTrue(wasmPython != null && File(wasmPython, "python/runtime/python.mjs").isFile, "set PPP_WASM_PYTHON to the extracted wasm runtime archive")
+        val environment = CargoEnvironment.detect()
+        assumeTrue(environment.cargo && environment.uv, "needs cargo and uv")
+
+        val project = File(root, "wasm").apply { deleteWithoutFollowing(this); mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(project, "wasm32_emscripten").toPath(), wasmPython!!.absoluteFile.toPath())
+        val pkg = File(project, "pkg").apply { mkdirs() }
+        File(pkg, "pyproject.toml").writeText("[project]\nname = \"core\"\nversion = \"0.1.0\"\n")
+        File(pkg, "src/main/core").mkdirs()
+        File(pkg, "src/main/core/__init__.py").writeText("")
+        val crate = File(pkg, "src/main/core/_fast").apply { File(this, "src").mkdirs() }
+        File(crate, "Cargo.toml").writeText(
+            "[package]\nname = \"fast\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n" +
+                "[lib]\nname = \"_fast\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\npyo3 = \"0.30\"\n",
+        )
+        File(crate, "src/lib.rs").writeText(
+            "use pyo3::prelude::*;\n\n#[pymodule(gil_used = false)]\nmod _fast {\n    use pyo3::prelude::*;\n\n" +
+                "    #[pyfunction]\n    fn answer() -> i64 {\n        42\n    }\n\n" +
+                "    #[pyfunction]\n    fn panics() {\n        panic!(\"from rust\")\n    }\n}\n",
+        )
+        val destdir = File(pkg, "dist/wasm32-emscripten/release/instant")
+        val sitePackages = File(destdir, "lib/python3.15t/site-packages").apply { mkdirs() }
+        File(sitePackages, "core").mkdirs()
+        File(sitePackages, "core/__init__.py").writeText("")
+
+        val placed = Cargo().build(pkg, "wasm32-emscripten", "release", destdir).getOrThrow()
+
+        assertEquals(listOf(File(sitePackages, "core/_fast.abi3t.so")), placed)
+        val wheel = File(pkg, "build/packpack/cargo/wasm32-emscripten/core._fast").listFiles().orEmpty().single { it.name.endsWith(".whl") }
+        assertEquals(true, wheel.name.endsWith("-cp315-abi3.abi3t-pyemscripten_2026_0_wasm32.whl"), wheel.name)
+
+        val probe = File(project, "probe.mjs").apply { writeText(WASM_IMPORT_PROBE) }
+        val code = "import sys, core._fast as f\nassert f.answer() == 42\n" +
+            "try:\n    f.panics()\nexcept BaseException as e:\n    assert type(e).__name__ == 'PanicException', e\nelse:\n    raise AssertionError('no panic')\n" +
+            "assert sys._is_gil_enabled() is False\nprint('WASM-IMPORT', f.answer())\n"
+        val out = run(listOf("node", probe.path, File(wasmPython, "python/runtime").path, sitePackages.path, code), project)
+        assertEquals(true, "WASM-IMPORT 42" in out && "IMPORT-PROBE-OK" in out, out)
+    }
+
+    private companion object {
+        /** Loads the runtime without main (as python-multiplatform embeds it), mounts [site] and runs [code]. */
+        val WASM_IMPORT_PROBE = """
+            import fs from "node:fs";
+            import path from "node:path";
+            import { pathToFileURL } from "node:url";
+            const [runtime, site, code] = process.argv.slice(2);
+            delete WebAssembly.promising;
+            delete WebAssembly.Suspending;
+            const zip = fs.readFileSync(path.join(runtime, "python3.15t.zip"));
+            const { default: factory } = await import(pathToFileURL(path.join(runtime, "python.mjs")).href);
+            const M = await factory({
+                noInitialRun: true, thisProgram: "/bin/python3.15t", arguments: [],
+                preRun(Module) {
+                    globalThis.Module = Module;
+                    Module.FS.mkdirTree("/lib/python3.15t/lib-dynload/");
+                    Module.FS.writeFile("/lib/python315t.zip", new Uint8Array(zip), { canOwn: true });
+                    Module.FS.mkdirTree("/site");
+                    Module.FS.mount(Module.FS.filesystems.NODEFS, { root: site }, "/site");
+                    Module.ENV.PYTHONHOME = "/";
+                    Module.ENV.PYTHONPATH = "/site";
+                },
+            });
+            const E = M.wasmExports;
+            const b = Buffer.from(code + "\0");
+            const p = E.malloc(b.length);
+            new Uint8Array(M.wasmMemory.buffer).set(b, p);
+            E.Py_Initialize();
+            E.PyEval_SaveThread();
+            const gil = E.PyGILState_Ensure();
+            const rc = E.PyRun_SimpleString(p);
+            E.PyGILState_Release(gil);
+            console.log(rc === 0 ? "IMPORT-PROBE-OK" : "IMPORT-PROBE-FAILED");
+            process.exit(rc === 0 ? 0 : 1);
+        """.trimIndent()
+    }
 }

@@ -3,6 +3,8 @@ package org.thisisthepy.python.multiplatform.packpack.bundle.patch
 import org.junit.jupiter.api.io.TempDir
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.installVenvPython
+import org.thisisthepy.python.multiplatform.packpack.bundle.wheelEntries
 import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.bundle.single.SingleWheelBundler
 import java.io.File
@@ -253,6 +255,7 @@ class WheelPatchBundlerTest {
     fun bundle_acceptsAllBuildLevelsAndRejectsUnknownLevel() {
         listOf("instant", "bytecode", "mixed", "native").forEach { level ->
             val pkg = packageDir(name = "core-$level")
+            installVenvPython(pkg)
             writeDestdir(pkg, "core/__init__.py", "v1\n".toByteArray(), level = level)
             SingleWheelBundler().bundle(BundleRequest(packageDir = pkg, target = "macos", buildLevel = level)).getOrThrow()
             pkg.resolve("dist").deleteRecursively()
@@ -307,6 +310,26 @@ class WheelPatchBundlerTest {
         assertTrue(ft.artifactFile!!.name.contains("-cp315-cp315t-"), ft.artifactFile!!.name)
     }
 
+    /** #82: a wasm patch against a wasm single wheel carries the changed extension and the pyemscripten tags. */
+    @Test
+    fun bundle_wasmPatchCarriesTheChangedExtensionWithThePyemscriptenTag() {
+        val pkg = packageDir("wcore")
+        val target = "wasm32-emscripten"
+        writeDestdir(pkg, "wcore/__init__.py", target = target)
+        writeDestdir(pkg, "wcore/wmod.cpython-315t-wasm32-emscripten.so", "v1".toByteArray(), target = target)
+        writeBaselineSingleBundle(pkg, target = target)
+        pkg.resolve("dist").deleteRecursively()
+        writeDestdir(pkg, "wcore/__init__.py", target = target)
+        writeDestdir(pkg, "wcore/wmod.cpython-315t-wasm32-emscripten.so", "v2".toByteArray(), target = target)
+
+        val patch = bundler().bundle(BundleRequest(packageDir = pkg, target = target)).getOrThrow().artifactFile!!
+
+        assertTrue(patch.name.contains("-cp315-cp315t-pyemscripten_2026_0_wasm32"), patch.name)
+        val entries = zipEntryNames(patch)
+        assertTrue(entries.any { it.endsWith("wcore/wmod.cpython-315t-wasm32-emscripten.so") }, "$entries")
+        assertFalse(entries.any { it.endsWith("wcore/__init__.py") }, "unchanged files are not in a patch: $entries")
+    }
+
     @Test
     fun bundle_derivesAbi3tTagInPatchArchiveName() {
         val pkg = packageDir()
@@ -320,4 +343,26 @@ class WheelPatchBundlerTest {
         val result = bundler().bundle(BundleRequest(packageDir = pkg, target = "macos")).getOrThrow()
         assertTrue(result.artifactFile!!.name.contains("-cp315-abi3.abi3t-"), result.artifactFile!!.name)
     }
+
+    @Test
+    fun bundle_bytecodeLevelPatchCarriesTheChangedPycOnly() {
+        val pkg = packageDir(name = "core-bc")
+        installVenvPython(pkg)
+        val release = BundleRequest(packageDir = pkg, target = "macos", buildType = "release", buildLevel = "bytecode")
+        writeDestdir(pkg, "core/a.py", "A = 1\n".toByteArray(), type = "release", level = "bytecode")
+        writeDestdir(pkg, "core/b.py", "B = 1\n".toByteArray(), type = "release", level = "bytecode")
+        SingleWheelBundler().bundle(release).getOrThrow()
+        pkg.resolve("dist").deleteRecursively()
+        // Same a.py (rewritten, so a new mtime), changed b.py.
+        writeDestdir(pkg, "core/a.py", "A = 1\n".toByteArray(), type = "release", level = "bytecode")
+        writeDestdir(pkg, "core/b.py", "B = 2\n".toByteArray(), type = "release", level = "bytecode")
+
+        val result = bundler().bundle(release).getOrThrow()
+        val names = wheelEntries(result.artifactFile!!)
+        assertTrue("core/b.pyc" in names, names.toString())
+        // checked-hash pycs: an unchanged module is not re-shipped although its file was rewritten.
+        assertTrue("core/a.pyc" !in names, names.toString())
+        assertTrue(names.none { it.endsWith(".py") }, names.toString())
+    }
+
 }

@@ -278,6 +278,7 @@ abstract class DefaultBackend : BackendInterface {
             "arm64-apple-ios" -> "ios_arm64"
             "arm64-apple-ios-simulator" -> "ios_simulator_arm64"
             "x86_64-apple-ios-simulator" -> "ios_simulator_x86_64"
+            "wasm32-emscripten" -> "wasm32_emscripten"
             else -> null
         }
 
@@ -317,7 +318,8 @@ abstract class DefaultBackend : BackendInterface {
     override fun listPython(): Result<String> =
         runCatching {
             val installRoot = pythonInstallRoot()
-            val registeredVersions = readRegistry().keys
+            // Only entries whose directory still exists, the rule find and uninstall apply (#190).
+            val registeredVersions = readRegistry().filterValues { File(it).isDirectory }.keys
             val dirVersions =
                 if (installRoot.exists()) {
                     require(installRoot.isDirectory) { "Python install root is not a directory: ${installRoot.absolutePath}" }

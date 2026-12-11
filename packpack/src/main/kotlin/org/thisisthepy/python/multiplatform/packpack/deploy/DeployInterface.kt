@@ -1,8 +1,8 @@
 package org.thisisthepy.python.multiplatform.packpack.deploy
 
 import org.thisisthepy.python.multiplatform.packpack.deploy.code.CodeAPI
-import org.thisisthepy.python.multiplatform.packpack.deploy.resource.ResourceAPI
-import org.thisisthepy.python.multiplatform.packpack.deploy.weight.WeightAPI
+import org.thisisthepy.python.multiplatform.packpack.deploy.resource.ResourceHubAPI
+import org.thisisthepy.python.multiplatform.packpack.deploy.weight.BrainWaveAPI
 import java.io.File
 
 /**
@@ -30,13 +30,14 @@ enum class DeployType(
  *
  * @param packageDir the ppp package directory
  * @param deployType deployment category (`code`, `resource`, `weight`)
- * @param bundleType `binary` / `single` / etc.
+ * @param bundleType `binary` / `single` / etc. for `code`; empty for `resource` and `weight`, which take none
  * @param target platform target string
  * @param buildType `debug` / `release`
  * @param buildLevel `instant` / `bytecode` / `native` / `mixed`
- * @param destination target server or registry destination URL / identifier (for PyPI, `uv publish
- *   --publish-url`; `null` is uv's default, PyPI)
- * @param dryRun go through the upload without publishing anything (`uv publish --dry-run`)
+ * @param destination the server's URL: for PyPI `uv publish --publish-url` (`null` is uv's default, PyPI); for
+ *   ResourceHub and BrainWave the protocol's base URL, required
+ * @param dryRun go through the upload without publishing anything (`uv publish --dry-run`; for ResourceHub and
+ *   BrainWave, only ask which blobs are missing)
  */
 data class DeployRequest(
     val packageDir: File,
@@ -69,8 +70,8 @@ interface DeployInterface {
         fun create(type: DeployType): DeployInterface =
             when (type) {
                 DeployType.CODE -> CodeAPI()
-                DeployType.RESOURCE -> ResourceAPI()
-                DeployType.WEIGHT -> WeightAPI()
+                DeployType.RESOURCE -> ResourceHubAPI()
+                DeployType.WEIGHT -> BrainWaveAPI()
             }
     }
 }
@@ -83,7 +84,7 @@ interface DeployInterface {
  */
 abstract class UnimplementedDeployer(
     private val type: DeployType,
-    private val reason: String = "Deployment target server is not specified or decided yet (e.g. PyPI vs FastTrack vs ResourceHub). See docs/SPEC.md -> Package deployment.",
+    private val reason: String = "Deployment target server is not specified or decided yet (FastTrack). See docs/SPEC.md -> Package deployment.",
 ) : DeployInterface {
     override fun deploy(request: DeployRequest): Result<DeployResult> =
         Result.failure(

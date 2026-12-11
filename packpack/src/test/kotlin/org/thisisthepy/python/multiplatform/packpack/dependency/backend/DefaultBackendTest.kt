@@ -311,6 +311,41 @@ class DefaultBackendTest {
             assertFalse(File(tempDir, "project").exists())
         }
 
+    /**
+     * #82 (a): the wasm 3.15t runtime is python-multiplatform's `cpython-3.15.0t-wasm` release asset, laid out as
+     * `python/...`. Installed like any pinned distribution (here a fake archive in that layout, no network), it lands
+     * in `wasm32_emscripten`, where the cross build finds its headers and `EXT_SUFFIX`.
+     */
+    @Test
+    fun installPython_wasmInstallsThePinnedLayoutForTheCrossBuild() =
+        runBlocking {
+            val archive = File(tempDir, "python-3.15.0t-wasm32-emscripten-dev.tar.gz")
+            java.util.zip.GZIPOutputStream(archive.outputStream()).use { gzip ->
+                gzip.write(tarHeader("python/", 0, '5'))
+                gzip.write(tarFile("python/include/python3.15t/Python.h", "/* headers */".toByteArray()))
+                gzip.write(tarFile("python/lib/libpython3.15t.a", "archive".toByteArray()))
+                gzip.write(
+                    tarFile(
+                        "python/lib/python3.15t/_sysconfigdata_t_emscripten_wasm32-emscripten.py",
+                        "build_time_vars = {'EXT_SUFFIX': '.cpython-315t-wasm32-emscripten.so'}\n".toByteArray(),
+                    ),
+                )
+                gzip.write(tarFile("python/runtime/python.wasm", "wasm".toByteArray()))
+                gzip.write(ByteArray(1024))
+            }
+            val project = File(tempDir, "wasm-project")
+            val backend = TestDefaultBackend(File(tempDir, "wasm-registry"), projectRoot = project, fakeArchive = archive, pinnedSha256 = sha256Hex(archive))
+
+            val result = backend.installPython("3.15t", "wasm32-emscripten")
+
+            assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
+            val installDir = File(project, "wasm32_emscripten")
+            val target = org.thisisthepy.python.multiplatform.packpack.compile.backend.external.locateTargetPython(project, "wasm32-emscripten")
+            assertEquals(File(installDir, "include/python3.15t").canonicalFile, target.includeDir.canonicalFile)
+            assertEquals(".cpython-315t-wasm32-emscripten.so", target.extensionSuffix)
+            assertTrue(File(installDir, "runtime/python.wasm").isFile)
+        }
+
     private fun fakePbsArchive(archive: File): File {
         java.util.zip.GZIPOutputStream(archive.outputStream()).use { gzip ->
             gzip.write(tarHeader("python/", 0, '5'))
@@ -361,6 +396,22 @@ class DefaultBackendTest {
     // installPython may place the interpreter outside pythonInstallRoot() (e.g. a project's
     // .venv), so it registers that location in a small registry file that find/list/uninstall
     // now consult before falling back to scanning pythonInstallRoot() directly.
+
+    @Test
+    fun listPython_skipsRegisteredVersionWhosePathIsGone() {
+        val live = File(tempDir, "project/.venv")
+        live.mkdirs()
+        val registryRoot = File(tempDir, "registry")
+        val backend = TestDefaultBackend(registryRoot)
+        backend.register("3.13", live)
+        backend.register("3.15t", File(tempDir, "deleted-worktree/wasm32_emscripten"))
+
+        val result = backend.listPython()
+
+        // list, find and uninstall agree (#190): find rejects the entry whose directory is gone.
+        assertEquals("3.13", result.getOrThrow())
+        assertTrue(backend.findPython("3.15t").isFailure)
+    }
 
     @Test
     fun findPython_findsVersionRegisteredOutsideInstallRoot() {

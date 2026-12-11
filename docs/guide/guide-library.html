@@ -31,25 +31,27 @@
 <p data-lang="en">Published to Maven Local only for now. Publish it from a checkout, then depend on it:</p><p data-lang="ko">지금은 Maven Local 에만 배포됩니다. 체크아웃에서 배포한 뒤 의존하세요.</p>
 <pre><code class="language-shell">./gradlew :packpack:publishToMavenLocal</code></pre>
 <pre><code class="language-kotlin">repositories { mavenLocal() }
-dependencies { implementation(&quot;org.thisisthepy.python.multiplatform:packpack:0.1.0&quot;) }</code></pre>
+dependencies { implementation(&quot;org.thisisthepy.python.multiplatform:packpack:1.0.0&quot;) }</code></pre>
 <p data-lang="en">It needs a Java 21 runtime and is compiled with Kotlin <code>apiVersion</code> 1.9, so a Gradle 8.9+ build (Kotlin 1.9 stdlib) can load it.</p><p data-lang="ko">Java 21 런타임이 필요하며, Kotlin <code>apiVersion</code> 1.9 로 컴파일되어 Gradle 8.9 이상 (Kotlin 1.9 stdlib) 빌드에서 읽힙니다.</p>
 </section>
 
 <section>
 <h2 id="bundle"><span data-lang="en">Bundle a package</span><span data-lang="ko">패키지 번들링</span></h2>
-<p data-lang="en">This is the call toolchain makes for every variant:</p><p data-lang="ko">toolchain 이 변형마다 하는 호출입니다.</p>
+<p data-lang="en">This is the call toolchain makes for every variant (its <code>bundleRequestFor</code>), shown at <code>bytecode</code>:</p><p data-lang="ko">toolchain 이 변형마다 하는 호출 (<code>bundleRequestFor</code>) 이며, <code>bytecode</code> 기준으로 보입니다.</p>
 <pre><code class="language-kotlin">val result = BundlerInterface.create(BundleType.RESOURCE).bundle(
     BundleRequest(
         packageDir = packageDir,            // pyproject.toml + src/main/…
         target = &quot;aarch64-linux-android&quot;,
         buildType = &quot;release&quot;,
-        buildLevel = &quot;bytecode&quot;,            // instant | bytecode
+        buildLevel = &quot;bytecode&quot;,            // instant | bytecode | mixed | native
         outputDir = outputDir,
         overwrite = true,
         minSdk = 24,
         metaDirs = metaDirs,                // overlaid after src/&lt;family&gt;
         libDirs = libDirs,                  // e.g. build/crossenv/&lt;triple&gt;
         versionName = &quot;1.0&quot;, versionCode = 1,
+        pythonVersion = &quot;3.15t&quot;,             // the target interpreter; fixes the wheel tags (null: 3.15t)
+        // native / mixed add pythonAbi, nativeModules, cpythonIncludeDir, extensionSuffix, ...: see the compile slot
     )
 )
 val bundle = result.getOrElse { throw it }   // bundle.outputDir, bundle.manifestFile, bundle.fileCount</code></pre>

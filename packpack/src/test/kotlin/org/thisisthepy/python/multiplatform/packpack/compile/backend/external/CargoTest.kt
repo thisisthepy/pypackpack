@@ -141,7 +141,9 @@ class CargoTest {
             ),
         ndk: File? = null,
         xcode: Boolean = true,
-    ) = CargoEnvironment(cargo = cargo, uv = uv, rustTargets = rustTargets, ndk = ndk, xcode = xcode)
+        windowsMachine: String? = null,
+        rustSrc: Boolean = false,
+    ) = CargoEnvironment(cargo = cargo, uv = uv, rustTargets = rustTargets, ndk = ndk, xcode = xcode, windowsMachine = windowsMachine, rustSrc = rustSrc)
 
     private fun venv() = write(".venv/bin/python3")
 
@@ -256,8 +258,82 @@ class CargoTest {
 
         val windows = if (host == "x86_64-pc-windows-msvc") "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc"
         val other = Cargo(run = maturin, environment = available()).build(pkg, windows, "debug", destdir).exceptionOrNull()?.message.orEmpty()
-        assertTrue(windows in other && "not yet" in other, other)
+        assertTrue(windows in other && "only on a $windows machine" in other, other)
 
+        assertTrue(calls.isEmpty(), "$calls")
+    }
+
+    // wasm32-emscripten (#82)
+
+    /** A wasm target CPython laid out as the runtime archive is (`python/{include/python3.15t,lib/python3.15t}`), and emcc. */
+    private fun wasmCross(): MesonCross {
+        val root = File(pkg, "wasm32_emscripten/python")
+        val include = File(root, "include/python3.15t").apply { mkdirs(); File(this, "Python.h").writeText("") }
+        File(root, "lib/python3.15t/_sysconfigdata_t_emscripten_wasm32-emscripten.py").apply { parentFile.mkdirs() }
+            .writeText("build_time_vars = {'EXT_SUFFIX': '.cpython-315t-wasm32-emscripten.so', 'Py_GIL_DISABLED': 1}\n")
+        val flags = Emscripten.ABI_FLAGS + listOf("-pthread", "-fPIC")
+        return MesonCross(
+            TargetPython("wasm32-emscripten", include, ".cpython-315t-wasm32-emscripten.so", listOf("-sSIDE_MODULE=1")),
+            listOf("/emsdk/emcc") + flags, listOf("/emsdk/em++") + flags, listOf("/emsdk/emar"), "emscripten", null, "wasm32",
+        )
+    }
+
+    /**
+     * #82, owner via the team lead 2026-11-30: maturin on stable Rust, given RUSTC_BOOTSTRAP=1 so its Emscripten
+     * `-Z` options pass, the standard library rebuilt (build-std) with atomics, bulk memory and wasm exceptions,
+     * Emscripten's compilers with the runtime's ABI flags, and PyO3 reading the wasm CPython's sysconfig.
+     */
+    @Test
+    fun `wasm32-emscripten builds with maturin on stable Rust with build-std and the runtime's ABI`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val cross = wasmCross()
+        val calls = mutableListOf<List<String>>()
+        val envs = mutableListOf<Map<String, String>>()
+
+        val placed = Cargo(
+            run = fakeMaturin("_fast/_fast.cpython-315t-wasm32-emscripten.so", calls = calls, envs = envs),
+            environment = available(rustTargets = setOf("wasm32-unknown-emscripten"), rustSrc = true),
+            wasmCross = { cross },
+        ).build(pkg, "wasm32-emscripten", "release", destdir).getOrThrow()
+
+        val command = calls.single()
+        assertEquals(listOf("uv", "tool", "run", "--from", "maturin==$MATURIN_VERSION", "maturin", "build"), command.take(7))
+        assertEquals(listOf("--target", "wasm32-unknown-emscripten"), command.subList(command.indexOf("--target"), command.indexOf("--target") + 2))
+        assertFalse("--interpreter" in command, "the target Python is given through PYO3_CROSS_LIB_DIR, not run")
+        val env = envs.single()
+        assertEquals("1", env["RUSTC_BOOTSTRAP"])
+        assertEquals("std,panic_abort", env["CARGO_UNSTABLE_BUILD_STD"])
+        val rustflags = env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS"].orEmpty()
+        assertTrue("-C target-feature=+atomics,+bulk-memory" in rustflags, rustflags)
+        assertEquals("2026_0", env["MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION"], "the wheel carries PEP 783's tag")
+        Emscripten.ABI_FLAGS.forEach { assertTrue("-C link-arg=$it" in rustflags, rustflags) }
+        assertEquals(File(pkg, "wasm32_emscripten/python/lib").path, env["PYO3_CROSS_LIB_DIR"])
+        assertEquals("3.15", env["PYO3_CROSS_PYTHON_VERSION"])
+        val cc = File(env.getValue("CC_wasm32_unknown_emscripten"))
+        assertEquals(cc.path, env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER"])
+        assertTrue(cc.readText().startsWith("#!/bin/sh\nexec /emsdk/emcc -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -pthread -fPIC "), cc.readText())
+        assertEquals(listOf(File(sitePackages, "core/_fast.cpython-315t-wasm32-emscripten.so")), placed)
+    }
+
+    @Test
+    fun `wasm32-emscripten without its Rust target or rust-src is refused before maturin runs`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val cross = wasmCross()
+        val calls = mutableListOf<List<String>>()
+        val maturin = fakeMaturin("_fast/_fast.so", calls = calls)
+
+        val noTarget = Cargo(run = maturin, environment = available(rustTargets = emptySet(), rustSrc = true), wasmCross = { cross })
+            .build(pkg, "wasm32-emscripten", "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("rustup target add wasm32-unknown-emscripten" in noTarget, noTarget)
+        val noSrc = Cargo(run = maturin, environment = available(rustTargets = setOf("wasm32-unknown-emscripten"), rustSrc = false), wasmCross = { cross })
+            .build(pkg, "wasm32-emscripten", "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("rustup component add rust-src" in noSrc, noSrc)
         assertTrue(calls.isEmpty(), "$calls")
     }
 
@@ -369,11 +445,105 @@ class CargoTest {
         { command, _, env ->
             calls += command
             envs += env
-            val profile = if ("--release" in command) "release" else "debug"
+            val named = command.indexOf("--profile").takeIf { it >= 0 }?.let { command[it + 1] }
+            val profile = when {
+                named == "dev" -> "debug"
+                named != null -> named
+                "--release" in command -> "release"
+                else -> "debug"
+            }
             File(command[command.indexOf("--target-dir") + 1], "${command[command.indexOf("--target") + 1]}/$profile/lib$name.dylib")
                 .apply { parentFile.mkdirs(); writeText("dylib") }
             Result.success("built")
         }
+
+    // [tool.maturin] in the crate's pyproject.toml (team lead 2026-11-30: read what changes the build, on every path)
+
+    private fun maturinTable(text: String) =
+        write("src/main/core/_fast/pyproject.toml", "[build-system]\nrequires = [\"maturin>=1.15,<2\"]\nbuild-backend = \"maturin\"\n\n[tool.maturin]\n$text")
+
+    private val buildSettings =
+        "features = [\"myfeat\"]\nno-default-features = true\nprofile = \"dist\"\nrustc-args = [\"-C\", \"opt-level=s\"]\n" +
+            "config = [\"profile.dist.lto=true\"]\nunstable-flags = [\"build-std\"]\nstrip = true\nlocked = true\nmodule-name = \"core._fast\"\n"
+
+    /**
+     * pypackpack passes `--features pyo3/abi3t-py315`, and maturin then drops the table's `features` (checked
+     * 2026-11-30, maturin 1.15.0), so pypackpack reads the table itself and passes every setting that changes the
+     * extension on the command line: maturin and the iOS `cargo rustc` get the same features, profile, config,
+     * unstable flags, lock mode, rustc arguments and strip.
+     */
+    @Test
+    fun `tool maturin settings that change the extension reach maturin and the ios cargo build alike`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        maturinTable(buildSettings)
+        sitePackages.mkdirs()
+        venv()
+        val calls = mutableListOf<List<String>>()
+        Cargo(run = fakeMaturin("_fast/_fast.abi3t.so", calls = calls), environment = available()).build(pkg, null, "debug", destdir).getOrThrow()
+        val maturin = calls.single()
+        assertTrue(maturin.containsAll(listOf("--features", "$PYO3_ABI3T_FEATURE,myfeat")), "$maturin")
+        listOf(listOf("--profile", "dist"), listOf("--config", "profile.dist.lto=true"), listOf("-Z", "build-std"))
+            .forEach { assertTrue(maturin.windowed(2).contains(it), "$it in $maturin") }
+        listOf("--no-default-features", "--locked", "--strip").forEach { assertTrue(it in maturin, "$it in $maturin") }
+        assertFalse("--release" in maturin, "the profile replaces --release: $maturin")
+        assertEquals(listOf("--", "-C", "opt-level=s"), maturin.takeLast(3))
+
+        iosPython("ios_arm64", "ios-arm64", "lib-arm64")
+        val iosCalls = mutableListOf<List<String>>()
+        val placed = Cargo(run = fakeCargo("_fast", iosCalls), environment = available()).build(pkg, "arm64-apple-ios", "debug", destdir).getOrThrow()
+        val ios = iosCalls.single()
+        val beforeRustc = ios.subList(0, ios.indexOf("--"))
+        val rustc = ios.subList(ios.indexOf("--") + 1, ios.size)
+        assertTrue(beforeRustc.containsAll(listOf("--features", "$PYO3_ABI3T_FEATURE,myfeat")), "$ios")
+        listOf(listOf("--profile", "dist"), listOf("--config", "profile.dist.lto=true"), listOf("-Z", "build-std"))
+            .forEach { assertTrue(beforeRustc.windowed(2).contains(it), "$it in $ios") }
+        listOf("--no-default-features", "--locked").forEach { assertTrue(it in beforeRustc, "$it in $ios") }
+        assertFalse("--release" in ios, "$ios")
+        assertTrue(rustc.windowed(2).contains(listOf("-C", "opt-level=s")) && rustc.windowed(2).contains(listOf("-C", "strip=symbols")), "$rustc")
+        assertEquals(listOf(File(sitePackages, "core/_fast.abi3t.so")), placed, "the dylib comes from target/<triple>/dist")
+    }
+
+    /** Keys that only shape maturin's wheel or sdist (pypackpack places the one extension file) are named in a warning. */
+    @Test
+    fun `tool maturin keys that do not change the extension are named in a warning`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        maturinTable("python-source = \"python\"\ninclude = [\"x\"]\nfeatures = [\"myfeat\"]\n")
+        sitePackages.mkdirs()
+        venv()
+        val warnings = mutableListOf<String>()
+        Cargo(run = fakeMaturin("_fast/_fast.abi3t.so"), environment = available(), warn = { warnings += it }).build(pkg, null, "debug", destdir).getOrThrow()
+        val warning = warnings.single()
+        assertTrue("python-source" in warning && "include" in warning && "core._fast" in warning, warning)
+        assertFalse("features" in warning, warning)
+    }
+
+    /** Keys pypackpack cannot honour the same way on every target are refused by name, before anything runs. */
+    @Test
+    fun `tool maturin keys that cannot be honoured on every target are refused by name`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        venv()
+        val calls = mutableListOf<List<String>>()
+        fun refusal(table: String): String {
+            maturinTable(table)
+            return Cargo(run = fakeMaturin("_fast/_fast.abi3t.so", calls = calls), environment = available())
+                .build(pkg, null, "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        }
+        refusal("bindings = \"cffi\"\n").let { assertTrue("bindings" in it && "cffi" in it && "pyo3" in it, it) }
+        refusal("manifest-path = \"other/Cargo.toml\"\n").let { assertTrue("manifest-path" in it, it) }
+        refusal("module-name = \"core.other\"\n").let { assertTrue("module-name" in it && "core._fast" in it, it) }
+        refusal("cargo-extra-args = \"-v\"\n").let { assertTrue("cargo-extra-args" in it, it) }
+        refusal("features = \"myfeat\"\n").let { assertTrue("features" in it && "array" in it, it) }
+        refusal("strip = true\n\n[tool.maturin.target.aarch64-apple-ios]\nmacos-deployment-target = \"13\"\n")
+            .let { assertTrue("[tool.maturin.target]" in it, it) }
+        assertTrue(calls.isEmpty(), "$calls")
+    }
 
     @Test
     fun `ios builds with cargo against the device slice, linking Python framework, with its own PyO3 config`() {
@@ -741,5 +911,78 @@ class CargoTest {
         assertTrue(installDirName in noPython && "python install 3.15t $rustTriple" in noPython, noPython)
 
         assertTrue(calls.isEmpty(), "$calls")
+    }
+
+    // Windows on its own machine (#150)
+
+    /** A Windows target other than the JVM's host: on Windows on ARM the CLI runs as x64 under emulation. */
+    private val windowsTarget = if (host == "aarch64-pc-windows-msvc") "x86_64-pc-windows-msvc" else "aarch64-pc-windows-msvc"
+    private val windowsDir = if (windowsTarget == "aarch64-pc-windows-msvc") "windows_arm64" else "windows_amd64"
+
+    @Test
+    fun `a Windows target that is the machine's own builds with maturin against the target Python`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val python = write("$windowsDir/python.exe")
+        val calls = mutableListOf<List<String>>()
+        val envs = mutableListOf<Map<String, String>>()
+
+        val placed = Cargo(
+            run = fakeMaturin("_fast/_fast.pyd", calls = calls, envs = envs),
+            environment = available(rustTargets = setOf(windowsTarget), windowsMachine = windowsTarget),
+        ).build(pkg, windowsTarget, "release", destdir).getOrThrow()
+
+        val cmd = calls.single()
+        assertEquals(listOf("--target", windowsTarget), cmd.subList(cmd.indexOf("--target"), cmd.indexOf("--target") + 2))
+        assertEquals(listOf("--interpreter", python.path), cmd.subList(cmd.indexOf("--interpreter"), cmd.indexOf("--interpreter") + 2))
+        assertFalse("--zig" in cmd, "$cmd")
+        assertEquals(File(pkg, "build/packpack/cargo/$windowsTarget/core._fast").path, cmd[cmd.indexOf("--out") + 1])
+        assertTrue(envs.single().isEmpty(), "${envs.single()}")
+        assertEquals(listOf(File(sitePackages, "core/_fast.pyd")), placed)
+    }
+
+    @Test
+    fun `a Windows target on another machine, or without its Rust target or target Python, is refused before maturin runs`() {
+        pyproject()
+        write("src/main/core/__init__.py")
+        crate("src/main/core/_fast")
+        sitePackages.mkdirs()
+        val calls = mutableListOf<List<String>>()
+        val maturin = fakeMaturin("_fast/_fast.pyd", calls = calls)
+        val other = if (windowsTarget == "aarch64-pc-windows-msvc") "x86_64-pc-windows-msvc" else "aarch64-pc-windows-msvc"
+
+        val otherMachine = Cargo(run = maturin, environment = available(rustTargets = setOf(windowsTarget), windowsMachine = other))
+            .build(pkg, windowsTarget, "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("only on a $windowsTarget machine" in otherMachine && other in otherMachine, otherMachine)
+
+        val noTarget = Cargo(run = maturin, environment = available(rustTargets = emptySet(), windowsMachine = windowsTarget))
+            .build(pkg, windowsTarget, "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue("rustup target add $windowsTarget" in noTarget, noTarget)
+
+        val noPython = Cargo(run = maturin, environment = available(rustTargets = setOf(windowsTarget), windowsMachine = windowsTarget))
+            .build(pkg, windowsTarget, "debug", destdir).exceptionOrNull()?.message.orEmpty()
+        assertTrue(windowsDir in noPython && "python install 3.15t $windowsTarget" in noPython, noPython)
+
+        assertTrue(calls.isEmpty(), "$calls")
+    }
+
+    @Test
+    fun `the Windows machine is read from the environment an emulated process still sees`() {
+        fun machine(vararg env: Pair<String, String>, os: String = "Windows 11") = CargoEnvironment.windowsMachineTarget(os, env.toMap())
+
+        // x64 native image under emulation on Windows on ARM.
+        assertEquals("aarch64-pc-windows-msvc", machine("PROCESSOR_ARCHITECTURE" to "AMD64", "PROCESSOR_ARCHITEW6432" to "ARM64"))
+        assertEquals(
+            "aarch64-pc-windows-msvc",
+            machine("PROCESSOR_ARCHITECTURE" to "AMD64", "PROCESSOR_IDENTIFIER" to "ARMv8 (64-bit) Family 8 Model D4B Revision   0, Ampere(R)"),
+        )
+        assertEquals("aarch64-pc-windows-msvc", machine("PROCESSOR_ARCHITECTURE" to "ARM64"))
+        assertEquals(
+            "x86_64-pc-windows-msvc",
+            machine("PROCESSOR_ARCHITECTURE" to "AMD64", "PROCESSOR_IDENTIFIER" to "Intel64 Family 6 Model 85 Stepping 7, GenuineIntel"),
+        )
+        assertEquals(null, machine("PROCESSOR_ARCHITECTURE" to "ARM64", os = "Mac OS X"))
     }
 }
