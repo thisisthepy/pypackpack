@@ -1699,7 +1699,10 @@ proposal under that decision.
 
 The server keeps, for each package and base version, the numbered list of patches made against it (a `patch`
 bundle, `*.whl.patch`, which `WheelPatchBundler` names `<name>-<base>_to_<new>-...`). Numbers start at 1 for
-each base version and are assigned by the server. The same authentication and base URL as above apply.
+each base version and are assigned by the server: two patches recorded at once get distinct numbers, and the
+ledger is stored with the blobs, so a restarted server keeps it and continues the numbering
+(`PatchLedgerTest`, `recordPatch_concurrentRecordsOnOneBaseGetDistinctNumbers`,
+`recordPatch_theLedgerSurvivesAServerRestart`). The same authentication and base URL as above apply.
 
 - `POST <url>/v1/patches/<name>/<base version>`, body `{"newVersion": "...", "archiveSha256": "<hex>",
   "archiveName": "..."}`, after the archive was uploaded as a blob (steps 1 and 2 above). `201 {"number": n}`
