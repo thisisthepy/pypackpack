@@ -9,7 +9,11 @@ import org.thisisthepy.python.multiplatform.packpack.deploy.DeployInterface
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployRequest
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployResult
 import org.thisisthepy.python.multiplatform.packpack.deploy.DeployType
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.deploy.reference.ReferenceArtifactServer
+import org.thisisthepy.python.multiplatform.packpack.deploy.resource.ResourceHubAPI
 import org.thisisthepy.python.multiplatform.packpack.deploy.weight.BrainWaveAPI
 import java.io.File
 import java.nio.file.Files
@@ -108,6 +112,27 @@ class DeployCommandTest {
             assertEquals(0, result.statusCode, result.output)
             assertTrue("BrainWave" in result.output, result.output)
             assertTrue("PUT /v1/weights/core/0.1.0" in server.requests, server.requests.toString())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun deploy_resourceUploadsTheBuiltBundleToTheServerAtPublishUrl() {
+        val core = File(workspace, "packages/core")
+        File(core, "src/main/core/__init__.py").apply { parentFile.mkdirs(); writeText("x = 1\n") }
+        BundlerInterface.create(BundleType.RESOURCE).bundle(BundleRequest(packageDir = core, target = "macos")).getOrThrow()
+        val server = ReferenceArtifactServer(File(workspace, ".store"), "cli-token").start()
+        try {
+            val command = DeployCommand(
+                deployerFor = { ResourceHubAPI(mapOf("PPP_RESOURCEHUB_TOKEN" to "cli-token")::get) },
+                workspaceDir = workspace,
+            )
+            val result = command.test("core resource --publish-url ${server.baseUrl}")
+
+            assertEquals(0, result.statusCode, result.output)
+            assertTrue("ResourceHub" in result.output, result.output)
+            assertTrue(server.requests.any { it.startsWith("PUT /v1/resources/core/0.1.0/") && it.endsWith("/debug/instant") }, server.requests.toString())
         } finally {
             server.close()
         }
