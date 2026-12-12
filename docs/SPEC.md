@@ -62,10 +62,11 @@ Agreed 2026-11-21 by the team lead for the owner's goal "ship a stable 1.0 of ev
   Central*, *Project creation*, *Dev environment dependency management*, *Package build* (Meson for every
   target, not the host only), crossenv (core (2)), and the `bytecode` / `native` / `mixed` levels on every
   target (iOS, Windows and wasm through the Xcode, MSVC/clang-cl and Emscripten adapters).
-- **Not in this repository's power alone, reported as blockers and worked on:** ResourceHub, BrainWave and
-  the patch-version ledger need servers that do not exist (since 2026-12-11 this repository defines the
-  ResourceHub and BrainWave protocol and a reference server, *Package deployment*; a real upload waits for a
-  real server); Maven Central needs the owner's upload; WASM
+- **Not in this repository's power alone, reported as blockers and worked on:** ResourceHub and BrainWave
+  need servers that do not exist (since 2026-12-11 this repository defines the ResourceHub and BrainWave
+  protocol and a reference server, *Package deployment*; a real upload waits for a real server; the
+  patch-version ledger's 1.0 scope is that protocol, its client API and the reference server, team lead
+  2026-12-11); Maven Central needs the owner's upload; WASM
   needs python-multiplatform #175's build (below).
 - **WASM is in 1.0** (owner, 2026-11-21, relayed by the team lead: python-multiplatform #175, the
   free-threaded wasm runtime built with a post-build `.wasm` memory-import patch, is back in 1.0, and with it
@@ -1138,9 +1139,9 @@ agent proposal, not confirmed. Status: implemented.
   alone. The command line wins; an unknown value is refused before compiling; absent, `binary`.
   `cli/.../BuildCommandTest.kt`.
 
-Server-side patch version tracking (base version ledger, server management page): Status: partial (#158).
-Specified and tested as the *patch version ledger* of the ppp artifact protocol (*Package deployment*); no
-command records a patch yet, because patches are deployed to FastTrack, after 1.0.
+Server-side patch version tracking (base version ledger, server management page): Status: implemented for 1.0
+(#158) as the *patch version ledger* of the ppp artifact protocol (*Package deployment*): the protocol, the client
+API and the reference server. The command that records a patch is planned with FastTrack deploy, after 1.0.
 
 #### Rust extension modules (Cargo backend)
 
@@ -1690,12 +1691,14 @@ Both kinds take no bundle type: `deploy <package> resource single` is refused.
 
 ##### Patch version ledger
 
-Status: partial (#158): the client API and the reference server are implemented and tested
-(`packpack/.../deploy/PatchLedgerTest.kt`, `packpack/.../utils/MiniJsonTest.kt`); no command calls it yet,
-because a `patch` bundle is deployed to FastTrack, after 1.0, and no real server runs it. The team lead
-placed it in 1.0 as protocol v1 endpoints (2026-12-11, toolchain session: "#158 ledger는 (a) 지금 protocol v1
-endpoint로 명세+client+reference-server 테스트(1.0에 포함)"). The endpoints, fields and the page are an agent
-proposal under that decision.
+Status: implemented for 1.0 (#158): the client API and the reference server are implemented and tested
+(`packpack/.../deploy/PatchLedgerTest.kt`, `packpack/.../utils/MiniJsonTest.kt`). No command calls it yet:
+a `patch` bundle is deployed to FastTrack, after 1.0, and that command records the patch (planned). The team
+lead placed it in 1.0 as protocol v1 endpoints (2026-12-11, toolchain session: "#158 ledger는 (a) 지금 protocol
+v1 endpoint로 명세+client+reference-server 테스트(1.0에 포함)") and then decided that this is the ledger's 1.0
+scope (2026-12-11, toolchain report, "Leader decision": "#158 ledger: (a). 1.0 = protocol + client API +
+reference server; the recording command comes with FastTrack ... #158 ledger part counts as done"). The
+endpoints, fields and the page are an agent proposal under those decisions.
 
 The server keeps, for each package and base version, the numbered list of patches made against it (a `patch`
 bundle, `*.whl.patch`, which `WheelPatchBundler` names `<name>-<base>_to_<new>-...`). Numbers start at 1 for
