@@ -34,7 +34,9 @@ Python 확보, 의존성 해석(`uv`), 컴파일(Meson), 번들링을 맡는다.
 - `installDependenciesToTarget(..., requirements: List<String>? = null)` (라이브러리 API, #36); 목록을 주면
   `-r pyproject.toml` 대신 요구사항을 `uv pip install` 위치 인자로 그대로 전달(`pyproject.toml` 불필요, 빈 목록은
   성공한 no-op, `null` 은 기존 동작). 가짜 러너 테스트 4개 + 네트워크 테스트 1개 (`UVBackendRealInstallTest`)
-- 번들 `resource` (`instant`, `bytecode`), `single`, `fat`, `patch` (`instant` 만)
+- 번들 `resource`, `single`, `fat`, `patch`: `instant`, `bytecode` (휠 번들은 #192). `native` 실제 빌드는 Android·iOS(macOS)·Windows 에서 CI 통과
+  (test.yml 48929995151, 2026-12-12)
+- GraalVM 네이티브 CLI: test.yml `native` 잡이 네 플랫폼에서 빌드하고 모든 명령 그룹을 실행, 통과 (48929995151, 2026-12-12)
 - `build <package> source [fat|single|patch]` (컴파일 후 번들), `build <package> resource` (#81). 대상은 정규 트리플로
   바꾸고 기본값은 이 컴퓨터. 번들 경고는 `warning: …` 으로 출력. CLI 테스트 8개 (`BuildCommandTest`)
 - CLI 도움말, 통과 플래그(`--dev`, `--extra-index-url …`) 파싱
@@ -55,7 +57,7 @@ Python 확보, 의존성 해석(`uv`), 컴파일(Meson), 번들링을 맡는다.
 - 루트 `add/remove/sync/tree`, `<package> add/tree`: CLI 전달만 테스트, `uv` 호출은 테스트 없음
 - `build`: Meson 으로 C/C++ 만. `--level` / `--target` 은 디렉터리 이름만 바꾸고 교차 컴파일하지 않음
 - `build` 는 컴파일 전에 `uv sync --check` 로 의존성을 확인함 (#159)
-- GraalVM 네이티브 이미지: 설정은 있으나 이를 빌드하는 테스트나 CI 가 없음
+- 휠 번들(`single`, `fat`, `patch`)의 `mixed` / `native`: Meson 이 설치한 그대로 담음 (`mixed` 는 소스, 컴파일 슬롯 없음). 바꿀지는 결정 대기 (2026-12-12)
 
 **계획 (빈 파일이거나 없음)**: 아래 두 가지를 빼고 모두 1.0 범위 (오너, 2026-11-21 21:55, 팀 리드 전달: "전부 1.0에 넣어", 범위 축소 금지 22:05). 항목은 `docs/SPEC.md` *1.0 scope*
 - MSVC/XCode/Emscripten 백엔드 (`binary` 번들은 #156 에서 구현)

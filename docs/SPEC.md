@@ -25,12 +25,13 @@ questions that are not yet a spec item are tracked in `docs/issues/KNOWN_ISSUES.
 #### Goals to achieve
 
 - No OS dependency (Desktop, macOS, linux) via GraalVM Native Image
-  - Status: partial (#160). `:packpack` applies `org.graalvm.buildtools.native` to its `cli` source set
+  - Status: implemented (#160). `:packpack` applies `org.graalvm.buildtools.native` to its `cli` source set
     (`./gradlew :packpack:nativeCompile`). publish-pypi.yml builds and smoke-tests the native image for a
     release; the development workflow (test.yml `native`) builds it on the same four platforms and runs it
     through every command group (`.github/scripts/native/native_cli_suite.py`: version, help, init with
-    targets, target, package, root add/tree/sync/remove, python list, build resource). `implemented` once
-    that job has passed.
+    targets, target, package, root add/tree/sync/remove, python list, build resource). That job passed on
+    all four (test.yml run 48929995151, 2026-12-12: "native CLI suite passed" on macos-latest, windows-latest,
+    ubuntu-22.04 and ubuntu-22.04-arm).
 - Must be easy to install and use (let's not make users configure paths for Python, JVM, etc.)
   - Status: partial. `uv` is downloaded into `~/.pypackpack/uv` when absent, and `meson`/`ninja` are
     installed through `uv tool install` when absent (see *CLI Version* and *Package build*).
@@ -1391,7 +1392,7 @@ the crate from Kotlin directly (cinterop, JNI) is out of scope.
     `packpack/.../bundle/single/SingleWheelBundlerTest.kt`, `packpack/.../bundle/fat/FatWheelBundlerTest.kt`,
     `packpack/.../bundle/patch/WheelPatchBundlerTest.kt`).
 - `bytecode`: Converts the Python source to `.pyc` and bundles it.
-  - Status: partial. For `resource` (`packpack/.../bundle/resource/ResourceBundlerTest.kt`:
+  - Status: implemented. For `resource` (`packpack/.../bundle/resource/ResourceBundlerTest.kt`:
     `bundle_bytecodeLevelKeepsBothPyAndPycForDebugBuildType`,
     `bundle_bytecodeLevelKeepsOnlyPycForReleaseBuildType`, `bundle_bytecodeLevelProducesARealLoadablePycFile`,
     `bundle_bytecodeLevelFailsClearlyWithoutAVenvInterpreter`), every `.py` in the payload is compiled
@@ -1440,7 +1441,8 @@ the crate from Kotlin directly (cinterop, JNI) is out of scope.
     support tests in `ExtensionCompilerTest`: `checkSupport_acceptsWindowsOnItsOwnMachineIosWithItsFrameworkAndX86Android`,
     `compile_buildsEachNewTargetWithItsCompilerFlagsAndLink`; real builds, opt-in with `PPP_NATIVE_SLOT_REAL_BUILD=1`,
     in `NativeSlotRealBuildTest` (test.yml `real-builds` for Android, `real-builds-host` on macOS for iOS and on
-    Windows, where the `.pyd` is imported); `partial` until those jobs have passed):
+    Windows, where the `.pyd` is imported); all three passed in test.yml run 48929995151, 2026-12-12, each with
+    its one real build run and the other two skipped):
     - `x86_64-linux-android` through `NDK.kt`, like arm64;
     - every other Linux target (another architecture, musl, riscv64) with `zig cc -target <triple>` (glibc
       2.17, riscv64 2.27), the ziglang the Cargo backend already uses, run through `uv tool run`;
@@ -1449,14 +1451,18 @@ the crate from Kotlin directly (cinterop, JNI) is out of scope.
     - iOS device and simulators on a macOS host with `xcrun --sdk iphoneos|iphonesimulator clang -target
       <arch>-apple-ios13.0[-simulator]`, linked `-dynamiclib -F <libDir> -framework Python` (`libDir` is the
       XCframework slice that holds `Python.framework`).
-    wasm is refused with `NoCompileBackendException` until #82. `single`, `fat` and `patch` accept `native` and package the compiled
-    output under `dist/<canonical target>/<build type>/native`.
+    wasm builds through Emscripten (above). `single`, `fat` and `patch` accept `native` and package
+    `dist/<canonical target>/<build type>/native` as Meson installed it: they do not run the compile slot (no
+    caller gives them its inputs; only `toolchain` does, for `resource`). This is what keeps the level `partial`
+    (found 2026-12-12; what a wheel at `native` should hold is open, agent finding, not confirmed).
 - `mixed`: bytecode for the developer's code, native code for libraries. The developer's modules ship
   as bytecode and TypedPython's C is not applied; libraries ship their prebuilt native wheels.
   - Status: partial. Implemented for bundle type `resource`
     (`packpack/.../bundle/resource/ResourceBundlerTest.kt`: `bundle_mixedLevelCompilesDeveloperModulesToBytecodeAndKeepsLibraryExtensions`).
-    `single`, `fat` and `patch` accept `mixed` and package the compiled output under
-    `dist/<canonical target>/<build type>/mixed`.
+    `single`, `fat` and `patch` accept `mixed` and package `dist/<canonical target>/<build type>/mixed` as Meson
+    installed it, as source, the same as `instant`: the developer's modules are not turned into bytecode. This
+    is what keeps the level `partial` (found 2026-12-12; torchnative builds its release wheel at `mixed`, so
+    changing it is a decision, agent finding, not confirmed).
 
 The two levels' meaning is the user's (2026-10-03), reading `toolchain`'s user-authored
 `(플러그인예시)build.gradle.kts`, which is specification (`AGENTS.md` rule 6):
