@@ -150,7 +150,7 @@ carry no `Status:`.
 - (4). Extend pypackpack's code update fast track to also allow hot-reload during the development stage
 
 `toolchain` consumes this repository's `:packpack` library as
-`org.thisisthepy.python.multiplatform:packpack:1.0.0` (`packpack/build.gradle.kts`, `maven-publish`).
+`org.thisisthepy.python.multiplatform:packpack:1.0.1` (`packpack/build.gradle.kts`, `maven-publish`).
 
 #### <toolchain(python)>
 
@@ -379,10 +379,11 @@ pypackpack --version        # or -v; also `ppp --version`
 
 #### Distribution through Maven Central
 
-Status: partial (#99). Prepared and rehearsed, and `packpack-v1.0.0` is tagged, but nothing is on Maven Central:
-the tag's `USER_MANAGED` run stopped at `VALIDATED` and was not published, and Central publishing is paused until
-the organisation's monthly file limit resets on 2027-01-01 (owner, relayed by the leader 2026-12-11). Until then
-consumers take 1.0.0 from `mavenLocal()` (`:packpack:publishToMavenLocal`, or Gemstone's
+Status: partial (#99). Prepared and rehearsed, but nothing is on Maven Central: the `USER_MANAGED` run of the tag
+`packpack-v1.0.0` stopped at `VALIDATED` and was not published, and Central publishing is paused until
+the organisation's monthly file limit resets on 2027-01-01 (owner, relayed by the leader 2026-12-11). The first
+upload is 1.0.1: the tree of `packpack-v1.0.0` lacks the fix for maturin 1.17 (#215), and a tag is not moved. Until then
+consumers take 1.0.1 from `mavenLocal()` (`:packpack:publishToMavenLocal`, or Gemstone's
 `thisisthepy-maven-local` action). Uploading is the user's decision: it
 needs a Central Portal account and a verified namespace (below). The check is
 `.github/scripts/maven/check_central_bundle.py`, which failed on the earlier publication (no sources or
