@@ -455,6 +455,10 @@ open class CrossSdistBuilder(
      *   a one-line wrapper, because Cargo and `cc` take one executable.
      * - `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`: the target's link arguments (Android links libpython), one
      *   `-C link-arg=` each.
+     * - `PPP_CROSS_CONFIG` empty for Android and wasm, which leaves the environment's hook off: maturin runs the
+     *   interpreter it is given as the build host's Python and, since 1.17.0, refuses one that reports another system
+     *   than the host's Rust target. The target reaches maturin and PyO3 through the variables above alone. iOS keeps
+     *   the hook: maturin does not count iOS as a cross build and asks the interpreter itself for the target.
      *
      * Other cross targets are refused naming the target: their maturin cross builds are not wired here.
      */
@@ -476,7 +480,7 @@ open class CrossSdistBuilder(
         val ar = wrapper(File(dir, "bin/ar"), cross.ar)
         if (wasm) {
             // #82: the Cargo backend's own wasm environment (RustWasm), so a maturin sdist and a package's crate build alike.
-            return linkedMapOf("MATURIN_PEP517_ARGS" to "--target ${RustWasm.RUST_TRIPLE}") +
+            return linkedMapOf("MATURIN_PEP517_ARGS" to "--target ${RustWasm.RUST_TRIPLE}", "PPP_CROSS_CONFIG" to "") +
                 RustWasm.environment(cc, cxx, ar, RustWasm.pythonLib(cross.target), pythonVersion.removeSuffix("t"))
         }
         val lib = cross.target.libDir ?: throw IllegalStateException("The CPython for $canonicalTarget names no library directory.")
@@ -497,7 +501,7 @@ open class CrossSdistBuilder(
             "CARGO_TARGET_${key.uppercase()}_RUSTFLAGS" to cross.target.linkArgs.joinToString(" ") { "-C link-arg=$it" },
         ).apply {
             // rustc and the cc crate read the deployment target the wheels are tagged with (ios_13_0_*).
-            if (ios != null) put("IPHONEOS_DEPLOYMENT_TARGET", IOS_MIN_VERSION)
+            if (ios != null) put("IPHONEOS_DEPLOYMENT_TARGET", IOS_MIN_VERSION) else put("PPP_CROSS_CONFIG", "")
             // #201: cmake-rs build scripts (aws-lc-sys) configure with the NDK's own toolchain file, for the ABI and
             // API level the wheels are tagged with; cc-rs ones (onig_sys) already have CC_/CXX_/AR_ above.
             cross.ndkRoot?.takeIf { canonicalTarget in ANDROID_RUST_TARGETS }?.let { ndk ->
