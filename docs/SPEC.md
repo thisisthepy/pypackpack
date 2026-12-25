@@ -953,10 +953,11 @@ macOS.
   `PYO3_CROSS_PYTHON_IMPLEMENTATION = CPython`, Cargo's `CARGO_TARGET_<TRIPLE>_LINKER` and the `cc` crate's
   `CC_<triple>` / `CXX_<triple>` / `AR_<triple>` (the target compilers behind one-line wrappers), and
   `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` with the target's link arguments (`-C link-arg=-lpython3.15t`), as the Cargo
-  backend's Android path sets them. The build runs with `PPP_CROSS_CONFIG` empty, so the environment's hook stays off
-  for this backend: maturin runs the interpreter it is given as the build host's Python, and maturin 1.17.0 and later
+  backend's Android path sets them. For Android and wasm32-emscripten the build runs with `PPP_CROSS_CONFIG` empty, so
+  the environment's hook stays off: maturin runs the interpreter it is given as the build host's Python, and maturin 1.17.0 and later
   refuse one that reports another system than the host's Rust target ("platform.system() in python, android, and the
-  rust target ... don't match"). The target comes from the variables above alone. The Rust target must be installed (`rustup target add <triple>`). Another
+  rust target ... don't match"). The target comes from the variables above alone. iOS keeps
+  the hook, because maturin does not count iOS as a cross build and asks the interpreter for the target. The Rust target must be installed (`rustup target add <triple>`). Another
   cross target is refused naming it. Status: unit test `CrossBuildTest.maturinGetsTheRustTargetAndThePyO3CrossEnvironmentOnAndroidOnly`;
   real build `CrossSdistRealBuildTest` (a PyO3 0.30 crate, wheel `cp315t-android_24_arm64_v8a`, aarch64 ELF).
   **Android build scripts** (#201, measured in Gemstone run 47289065568: tokenizers 0.23.3's `onig_sys` and hf-xet
