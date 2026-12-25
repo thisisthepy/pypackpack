@@ -455,6 +455,9 @@ open class CrossSdistBuilder(
      *   a one-line wrapper, because Cargo and `cc` take one executable.
      * - `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`: the target's link arguments (Android links libpython), one
      *   `-C link-arg=` each.
+     * - `PPP_CROSS_CONFIG` empty, which leaves the environment's hook off: maturin runs the interpreter it is given as
+     *   the build host's Python and, since 1.17.0, refuses one that reports another system than the host's Rust target.
+     *   The target reaches maturin and PyO3 through the variables above alone.
      *
      * Other cross targets are refused naming the target: their maturin cross builds are not wired here.
      */
@@ -476,7 +479,7 @@ open class CrossSdistBuilder(
         val ar = wrapper(File(dir, "bin/ar"), cross.ar)
         if (wasm) {
             // #82: the Cargo backend's own wasm environment (RustWasm), so a maturin sdist and a package's crate build alike.
-            return linkedMapOf("MATURIN_PEP517_ARGS" to "--target ${RustWasm.RUST_TRIPLE}") +
+            return linkedMapOf("MATURIN_PEP517_ARGS" to "--target ${RustWasm.RUST_TRIPLE}", "PPP_CROSS_CONFIG" to "") +
                 RustWasm.environment(cc, cxx, ar, RustWasm.pythonLib(cross.target), pythonVersion.removeSuffix("t"))
         }
         val lib = cross.target.libDir ?: throw IllegalStateException("The CPython for $canonicalTarget names no library directory.")
@@ -487,6 +490,7 @@ open class CrossSdistBuilder(
         val key = rustTriple.replace('-', '_')
         return linkedMapOf(
             "MATURIN_PEP517_ARGS" to "--target $rustTriple",
+            "PPP_CROSS_CONFIG" to "",
             "PYO3_CROSS_LIB_DIR" to pyo3Lib.absolutePath,
             "PYO3_CROSS_PYTHON_VERSION" to pythonVersion.removeSuffix("t"),
             "PYO3_CROSS_PYTHON_IMPLEMENTATION" to "CPython",
