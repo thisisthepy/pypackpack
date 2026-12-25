@@ -379,7 +379,11 @@ pypackpack --version        # or -v; also `ppp --version`
 
 #### Distribution through Maven Central
 
-Status: partial (#99). Prepared and rehearsed; nothing is uploaded. Uploading is the user's decision: it
+Status: partial (#99). Prepared and rehearsed, and `packpack-v1.0.0` is tagged, but nothing is on Maven Central:
+the tag's `USER_MANAGED` run stopped at `VALIDATED` and was not published, and Central publishing is paused until
+the organisation's monthly file limit resets on 2027-01-01 (owner, relayed by the leader 2026-12-11). Until then
+consumers take 1.0.0 from `mavenLocal()` (`:packpack:publishToMavenLocal`, or Gemstone's
+`thisisthepy-maven-local` action). Uploading is the user's decision: it
 needs a Central Portal account and a verified namespace (below). The check is
 `.github/scripts/maven/check_central_bundle.py`, which failed on the earlier publication (no sources or
 javadoc jar, no checksums or signatures, no url, license, developer or SCM in the POM).
@@ -409,8 +413,9 @@ request (boost 2026-11-13, #116):
   bundle signed with `MAVEN_GPG_PRIVATE_KEY` / `MAVEN_GPG_PASSPHRASE`, runs the check and `gpg --verify` on
   every `.asc`, and then, in the `maven-central` environment, uploads it with
   `.github/scripts/release/central-upload.sh` (`CENTRAL_TOKEN_USERNAME`, `CENTRAL_TOKEN_PASSWORD`) as
-  `USER_MANAGED`. The script waits for the Portal's validation and fails on `FAILED`; the deployment then
-  waits for a person to press Publish. A missing secret stops the job and names it. The four secrets are
+  `AUTOMATIC` (#210, at the leader's request, 2026-12-11): the script waits for the Portal's validation, fails
+  on `FAILED`, and the Portal publishes a validated deployment. A manual run can choose `USER_MANAGED`, which
+  stops at `VALIDATED` until a person presses Publish. A missing secret stops the job and names it. The four secrets are
   repository secrets with python-multiplatform's names (#120): the signing job has no environment, so an
   environment-only key would not reach it.
 - **Dry run:** a pull request touching the publishing setup (the workflow, `.github/scripts/maven/`,
