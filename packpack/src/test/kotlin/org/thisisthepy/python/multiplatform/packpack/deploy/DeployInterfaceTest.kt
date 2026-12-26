@@ -1,5 +1,8 @@
 package org.thisisthepy.python.multiplatform.packpack.deploy
 
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleRequest
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundleType
+import org.thisisthepy.python.multiplatform.packpack.bundle.BundlerInterface
 import org.thisisthepy.python.multiplatform.packpack.deploy.ArtifactProtocolTest.Companion.sha256
 import org.thisisthepy.python.multiplatform.packpack.deploy.reference.ReferenceArtifactServer
 import org.thisisthepy.python.multiplatform.packpack.deploy.resource.ResourceHubAPI
@@ -73,6 +76,25 @@ class DeployInterfaceTest {
         assertEquals("x = 1\n", get("/v1/blobs/${sha256("x = 1\n".toByteArray())}"))
         assertTrue("ResourceHub" in result.statusMessage, result.statusMessage)
         assertTrue("1 of 1" in result.statusMessage, result.statusMessage)
+    }
+
+    @Test
+    fun resource_deploysWhatTheResourceBundlerWrote() {
+        listOf("src/main/core/__init__.py" to "x = 1\n", "src/main/core/sub/mod.py" to "y = \"two\"\n").forEach { (path, text) ->
+            File(packageDir, path).apply { parentFile.mkdirs(); writeText(text) }
+        }
+        val bundle = BundlerInterface.create(BundleType.RESOURCE).bundle(BundleRequest(packageDir = packageDir, target = "macos")).getOrThrow()
+        val manifest = bundle.manifestFile.readText()
+        val target = Regex("\"target\": \"([^\"]+)\"").find(manifest)!!.groupValues[1]
+
+        val result = ResourceHubAPI(env::get).deploy(request(DeployType.RESOURCE)).getOrThrow()
+
+        assertEquals(manifest, get("/v1/resources/core-pkg/0.2.0/$target/debug/instant"))
+        val hashes = Regex("\"sha256\": \"([0-9a-f]{64})\"").findAll(manifest).map { it.groupValues[1] }.toSet()
+        assertEquals(2, hashes.size, manifest)
+        hashes.forEach { assertEquals(200, status("/v1/blobs/$it")) }
+        assertEquals(target, result.target)
+        assertTrue("2 of 2" in result.statusMessage, result.statusMessage)
     }
 
     @Test
@@ -185,6 +207,12 @@ class DeployInterfaceTest {
         val result = api.deploy(request)
         assertTrue(result.isFailure, "must fail: $result")
         return result.exceptionOrNull()?.message.orEmpty()
+    }
+
+    private fun status(path: String): Int {
+        val connection = java.net.URI.create(server.baseUrl + path).toURL().openConnection() as java.net.HttpURLConnection
+        connection.setRequestProperty("Authorization", "Bearer $TOKEN")
+        return connection.responseCode
     }
 
     private fun get(path: String): String {

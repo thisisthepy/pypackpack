@@ -8,6 +8,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,6 +88,44 @@ class PatchLedgerTest {
         assertEquals(1, result.uploaded)
         assertEquals(emptyList(), client.patchHistory("core", "1.0.0"))
         assertEquals(listOf("POST /v1/blobs/missing", "GET /v1/patches/core/1.0.0"), server.requests.toList())
+    }
+
+    @Test
+    fun recordPatch_concurrentRecordsOnOneBaseGetDistinctNumbers() {
+        val count = 8
+        val start = CountDownLatch(1)
+        val numbers = Collections.synchronizedList(mutableListOf<Int?>())
+        val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+        val threads = (1..count).map { i ->
+            val patch = archive("p$i.whl.patch", "patch $i")
+            thread {
+                start.await()
+                runCatching { client.recordPatch(patch, "core", "1.0.0", "1.0.$i", dryRun = false).number }
+                    .onSuccess { numbers += it }.onFailure { failures += it }
+            }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+
+        assertEquals(emptyList(), failures.toList())
+        assertEquals((1..count).toList(), numbers.toList().map { it!! }.sorted())
+        assertEquals((1..count).toList(), client.patchHistory("core", "1.0.0").map { it.number })
+    }
+
+    @Test
+    fun recordPatch_theLedgerSurvivesAServerRestart() {
+        val first = archive("p1.whl.patch", "one")
+        client.recordPatch(first, "core", "1.0.0", "1.0.1", dryRun = false)
+        client.recordPatch(archive("p2.whl.patch", "two"), "core", "1.0.0", "1.0.2", dryRun = false)
+        server.close()
+
+        ReferenceArtifactServer(File(root, "store"), TOKEN).start().use { restarted ->
+            val again = ArtifactProtocolClient(restarted.baseUrl, TOKEN)
+
+            assertEquals(listOf(1, 2), again.patchHistory("core", "1.0.0").map { it.number })
+            assertEquals(1, again.recordPatch(first, "core", "1.0.0", "1.0.1", dryRun = false).number)
+            assertEquals(3, again.recordPatch(archive("p3.whl.patch", "three"), "core", "1.0.0", "1.0.3", dryRun = false).number)
+        }
     }
 
     @Test
