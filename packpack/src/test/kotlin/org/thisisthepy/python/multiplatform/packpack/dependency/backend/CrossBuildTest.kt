@@ -399,6 +399,7 @@ class CrossBuildTest {
         assertEquals(5, build.command.size, "maturin takes its target from the environment, not config settings: ${build.command}")
         val env = build.env
         assertEquals("--target aarch64-linux-android", env["MATURIN_PEP517_ARGS"])
+        assertEquals("", env["PPP_CROSS_CONFIG"], "maturin runs the interpreter as the build host's Python, so the hook stays off")
         val envBin = File(pkg, "build/packpack/cross/aarch64-linux-android/env/bin").absolutePath
         assertTrue(env["PATH"].orEmpty().startsWith(envBin + File.pathSeparator), "maturin's hooks run the env's maturin binary: ${env["PATH"]}")
         assertEquals(cross.target.libDir!!.absolutePath, env["PYO3_CROSS_LIB_DIR"])
@@ -426,6 +427,7 @@ class CrossBuildTest {
         builder(ios, iosCalls).buildSource(pkg, "arm64-apple-ios", src).getOrThrow()
         val iosEnv = iosCalls.single { it.command.getOrNull(2) == "build" }.env
         assertEquals("--target aarch64-apple-ios", iosEnv["MATURIN_PEP517_ARGS"])
+        assertTrue(iosEnv["PPP_CROSS_CONFIG"].orEmpty().endsWith("config.json"), "maturin asks the interpreter for the iOS target, so the hook is on")
         assertEquals(File(slice, "lib-arm64").absolutePath, iosEnv["PYO3_CROSS_LIB_DIR"])
         assertEquals("13.0", iosEnv["IPHONEOS_DEPLOYMENT_TARGET"])
         val iosCross = File(pkg, "build/packpack/cross/arm64-apple-ios/env/ppp-cross")
@@ -462,6 +464,7 @@ class CrossBuildTest {
 
         val env = calls.single { it.command.getOrNull(2) == "build" }.env
         assertEquals("--target wasm32-unknown-emscripten", env["MATURIN_PEP517_ARGS"])
+        assertEquals("", env["PPP_CROSS_CONFIG"], "maturin runs the interpreter as the build host's Python, so the hook stays off")
         val crossFiles = File(pkg, "build/packpack/cross/wasm32-emscripten/env/ppp-cross")
         val expected = RustWasm.environment(
             File(crossFiles, "bin/cc"), File(crossFiles, "bin/c++"), File(crossFiles, "bin/ar"), File(root, "lib"), "3.15",
@@ -491,6 +494,7 @@ class CrossBuildTest {
 
         val env = calls.single { it.command.getOrNull(2) == "build" }.env
         assertEquals("--target aarch64-apple-ios-sim", env["MATURIN_PEP517_ARGS"])
+        assertTrue(env["PPP_CROSS_CONFIG"].orEmpty().endsWith("config.json"), "maturin asks the interpreter for the iOS target, so the hook is on")
         assertTrue(env.containsKey("CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER") && env.containsKey("CC_aarch64_apple_ios_sim"), "$env")
     }
 

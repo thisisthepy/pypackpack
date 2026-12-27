@@ -97,7 +97,7 @@ ppp build core --target aarch64-linux-android             # Meson. 교차 타깃
 
 ```kotlin
 repositories { mavenLocal() }    // ./gradlew :packpack:publishToMavenLocal
-dependencies { implementation("org.thisisthepy.python.multiplatform:packpack:1.0.0") }
+dependencies { implementation("org.thisisthepy.python.multiplatform:packpack:1.0.1") }
 ```
 
 ```kotlin
